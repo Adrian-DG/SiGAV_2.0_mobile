@@ -1,4 +1,4 @@
-import { useRouter } from 'expo-router';
+import { useRouter, type ErrorBoundaryProps } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -95,6 +95,29 @@ export default function EstadisticasScreen() {
         )}
         {datos && cargando && <ActivityIndicator style={styles.loaderFlotante} color={Palette.primary[500]} />}
       </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+/**
+ * Si algo falla al dibujar la pantalla (p. ej. la API cambió de forma), se muestra un aviso en
+ * lugar de que el error no manejado cierre la app.
+ */
+export function ErrorBoundary({ retry }: ErrorBoundaryProps) {
+  const router = useRouter();
+  return (
+    <SafeAreaView style={styles.flex} edges={['top']}>
+      <ScreenHeader title="Estadísticas" right={<IconButton icon="cerrar" label="Cerrar" onPress={() => router.back()} />} />
+      <View style={styles.content}>
+        <Card style={styles.card}>
+          <EmptyState
+            icon="alerta"
+            title="No se pudieron mostrar"
+            description="Las estadísticas llegaron en un formato inesperado. Actualice la app o intente de nuevo."
+          />
+          <Button label="Reintentar" variant="ghost" onPress={() => void retry()} />
+        </Card>
+      </View>
     </SafeAreaView>
   );
 }

@@ -11,6 +11,8 @@ type NombreSimbolo = ComponentProps<typeof SymbolView>['name'];
 const ICONOS = {
   agregar: { ios: 'plus', android: 'add' },
   alerta: { ios: 'exclamationmark.triangle', android: 'warning' },
+  ambulancia: { ios: 'cross.case.fill', android: 'ambulance' },
+  signosVitales: { ios: 'heart.text.square', android: 'monitor_heart' },
   atras: { ios: 'chevron.left', android: 'arrow_back' },
   camara: { ios: 'camera.fill', android: 'photo_camera' },
   cerrar: { ios: 'xmark', android: 'close' },

@@ -30,6 +30,9 @@ export type PrefijoPlacaItem = {
   tipoVehiculoIds: number[];
 };
 
+/** Mirrors GetCatalogosMovil.cs HospitalItemViewModel. */
+export type HospitalItem = CatalogoItem & { provinciaId: number | null };
+
 /** Mirrors CatalogosMovilViewModel: todos los catálogos activos que se guardan en el dispositivo. */
 export type CatalogosMovil = {
   provincias: CatalogoItem[];
@@ -42,6 +45,8 @@ export type CatalogosMovil = {
   marcas: CatalogoItem[];
   modelos: ModeloItem[];
   prefijosPlaca: PrefijoPlacaItem[];
+  /** Centros de salud activos (traslados de la ambulancia). Opcional: una API anterior no los manda. */
+  hospitales?: HospitalItem[];
 };
 
 /** Mirrors CatalogosMovilResult: `catalogos` es null si el dispositivo ya tiene esa versión. */

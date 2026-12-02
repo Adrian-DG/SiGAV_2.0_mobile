@@ -34,6 +34,10 @@ type EventoAsignadoCardProps = {
   onEditar: () => Promise<void>;
   /** Unidad de apoyo solicitada: avisa que llegó al lugar. */
   onConfirmarLlegadaApoyo: () => Promise<void>;
+  /** Unidad principal: pide una ambulancia a la central (sin indicar, no se ofrece). */
+  onPedirAmbulancia?: () => void;
+  /** Ambulancia (unidad prehospitalaria): abre la atención de los pacientes (sin indicar, no se ofrece). */
+  onAtender?: () => void;
 };
 
 /**
@@ -51,11 +55,15 @@ export function EventoAsignadoCard({
   onCambiarAgente,
   onEditar,
   onConfirmarLlegadaApoyo,
+  onPedirAmbulancia,
+  onAtender,
 }: EventoAsignadoCardProps) {
   const [cerrarVisible, setCerrarVisible] = useState(false);
   const [ocupado, setOcupado] = useState(false);
   const esPrincipal = evento.rol === ROL_PRINCIPAL;
   const pendiente = evento.estado === EstadoEventoValue.Pendiente;
+  const completado = evento.estado === EstadoEventoValue.Completado;
+  const apoyoSinLlegar = evento.rol === ROL_APOYO_SOLICITADO && !evento.fechaHoraLlegadaApoyo;
   const atiende = agentes?.find((a) => a.agenteId === evento.agenteId);
 
   async function ejecutar(accion: () => Promise<void>) {
@@ -118,9 +126,15 @@ export function EventoAsignadoCard({
         {!!atiende && <Text style={styles.fecha}>Atiende: {describirAgente(atiende)}</Text>}
         {!esPrincipal && (
           <Text style={styles.apoyo}>
-            {evento.rol === ROL_APOYO_SOLICITADO
-              ? 'El centro pidió a su unidad que apoye este evento. Marque «Llegué» al estar en el lugar; la unidad principal lo registra y lo cierra.'
-              : 'Su unidad apoya este evento. La unidad principal lo registra y lo cierra.'}
+            {onAtender
+              ? apoyoSinLlegar
+                ? 'La central designó su ambulancia para este evento. Diríjase al lugar y marque «Llegué»; luego registre la atención de los pacientes.'
+                : completado
+                  ? 'La unidad principal ya cerró el evento. Registre la atención de sus pacientes y finalice su participación.'
+                  : 'Registre la atención de los pacientes y, al terminar, finalice su participación.'
+              : evento.rol === ROL_APOYO_SOLICITADO
+                ? 'El centro pidió a su unidad que apoye este evento. Marque «Llegué» al estar en el lugar; la unidad principal lo registra y lo cierra.'
+                : 'Su unidad apoya este evento. La unidad principal lo registra y lo cierra.'}
           </Text>
         )}
       </View>
@@ -152,8 +166,20 @@ export function EventoAsignadoCard({
             onPress={() => void ejecutar(onEditar)}
           />
         )}
-        {evento.rol === ROL_APOYO_SOLICITADO && (
+        {apoyoSinLlegar && !completado && (
           <Button label="Llegué" style={styles.principal} loading={ocupado} onPress={() => void ejecutar(onConfirmarLlegadaApoyo)} />
+        )}
+        {!!onAtender && !esPrincipal && (
+          <Button
+            label="Atención prehospitalaria"
+            icon="signosVitales"
+            variant={apoyoSinLlegar && !completado ? 'outline' : 'primary'}
+            style={styles.principal}
+            onPress={onAtender}
+          />
+        )}
+        {!!onPedirAmbulancia && esPrincipal && (
+          <Button label="Pedir ambulancia" icon="ambulancia" variant="outline" disabled={ocupado} onPress={onPedirAmbulancia} />
         )}
         <View style={styles.secundarias}>
           <Button label="Cómo llegar" icon="ubicacion" variant="ghost" style={styles.actionButton} onPress={comoLlegar} />

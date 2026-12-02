@@ -1,6 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-const DATABASE_VERSION = 9;
+const DATABASE_VERSION = 10;
 
 /**
  * Runs once per install (guarded by PRAGMA user_version), passed as SQLiteProvider's onInit.
@@ -29,6 +29,8 @@ const DATABASE_VERSION = 9;
  * evento_vehiculo_tipo_evento y evento_ciudadano_tipo_evento); evento_tipos sigue siendo la unión.
  *
  * Desde la v7 cada persona guarda su edad (DatosPersona.Edad).
+ *
+ * Desde la v10 hay catálogo de hospitales y una cola de atenciones prehospitalarias (ambulancias).
  */
 export async function migrateDbIfNeeded(db: SQLiteDatabase): Promise<void> {
   const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
@@ -275,6 +277,36 @@ export async function migrateDbIfNeeded(db: SQLiteDatabase): Promise<void> {
       foto_uri: 'TEXT',
       foto_request_id: 'TEXT',
     });
+  }
+
+  if (currentVersion < 10) {
+    // v10: prehospitalaria (ambulancias).
+    //  - cat_hospitales: centros de salud a los que se traslada al paciente (catálogo de la API).
+    //  - atenciones_prehospitalarias: atenciones que la ambulancia registra en un evento del centro (de
+    //    la vial o asignado), una fila por evento y sesión. Los pacientes y sus atenciones van como JSON
+    //    (siempre se leen y escriben juntos, como el formulario): borrador hasta enviarse a
+    //    PUT /api/eventos/{id}/atenciones; si no hay señal queda en cola y se reintenta.
+    //    retirar = 1: al enviarlas, la ambulancia también termina su parte (PATCH retirar-apoyo).
+    await db.execAsync(`
+      CREATE TABLE IF NOT EXISTS cat_hospitales (id INTEGER PRIMARY KEY, nombre TEXT NOT NULL, provincia_id INTEGER);
+
+      CREATE TABLE IF NOT EXISTS atenciones_prehospitalarias (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        evento_server_id INTEGER NOT NULL,
+        agente_id INTEGER NOT NULL,
+        unidad_id INTEGER NOT NULL,
+        pacientes TEXT NOT NULL DEFAULT '[]',
+        retirar INTEGER NOT NULL DEFAULT 0,
+        -- 2 borrador (aún se está llenando), 0 lista y pendiente de enviar, 1 confirmada por la API.
+        synced INTEGER NOT NULL DEFAULT 0,
+        sync_error TEXT,
+        updated_at TEXT NOT NULL,
+        UNIQUE (evento_server_id, agente_id, unidad_id)
+      );
+
+      -- La versión guardada no traía hospitales: se altera para que la API mande el paquete completo.
+      UPDATE catalogos_meta SET valor = valor || '-v10' WHERE clave = 'version';
+    `);
   }
 
   await db.execAsync(`PRAGMA user_version = ${DATABASE_VERSION}`);

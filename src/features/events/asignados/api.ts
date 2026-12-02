@@ -21,11 +21,15 @@ export type EventoAsignado = {
   rol: number;
   /** Agente de la unidad que lo atiende (el de la sesión o su componente). */
   agenteId: number;
+  /** Apoyo solicitado (la ambulancia): cuándo lo pidió la central y cuándo llegó (null = aún no). */
+  fechaHoraSolicitadoApoyo?: string | null;
+  fechaHoraLlegadaApoyo?: string | null;
 };
 
 /**
  * GET /api/eventos/asignados — eventos pendientes o en curso de la unidad de la sesión (los crea el
- * call center). A diferencia de los que registra el agente, viven en el servidor: no se guardan en
+ * call center). Una ambulancia designada lo sigue viendo hasta terminar su participación, aunque la
+ * unidad principal ya lo haya completado. A diferencia de los que registra el agente, viven en el servidor: no se guardan en
  * el dispositivo y requieren conexión.
  */
 export function getEventosAsignados(token: string) {

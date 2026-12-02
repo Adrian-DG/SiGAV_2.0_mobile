@@ -38,6 +38,8 @@ type EventCardProps = {
   onEnviar: () => Promise<void>;
   /** Borra el evento del dispositivo (pide confirmación). Solo los propios: un asignado lo anula el centro. */
   onDescartar?: () => void;
+  /** Pide una ambulancia a la central (solo en curso; requiere conexión). */
+  onPedirAmbulancia?: () => void;
 };
 
 /**
@@ -46,7 +48,7 @@ type EventCardProps = {
  *  - por enviar: Editar · Enviar (y cambiar el tipo de cierre)
  *  - enviado:    solo lectura
  */
-export function EventCard({ item, agenteAtiende, onEditar, onCerrar, onEnviar, onDescartar }: EventCardProps) {
+export function EventCard({ item, agenteAtiende, onEditar, onCerrar, onEnviar, onDescartar, onPedirAmbulancia }: EventCardProps) {
   const [expanded, setExpanded] = useState(false);
   const [cerrarVisible, setCerrarVisible] = useState(false);
   const [enviando, setEnviando] = useState(false);
@@ -71,7 +73,8 @@ export function EventCard({ item, agenteAtiende, onEditar, onCerrar, onEnviar, o
         style={styles.header}>
         <View style={styles.headerText}>
           {item.serverId != null && item.estatus !== 'enviado' && (
-            <Text style={styles.asignado}>Asignado por el centro · No. {item.serverId}</Text>
+            // Asignado por el centro, o propio que ya se publicó al pedir una ambulancia
+            <Text style={styles.asignado}>En el centro · No. {item.serverId}</Text>
           )}
           <View style={styles.categorias}>
             {item.categorias.map((categoria) => (
@@ -133,6 +136,11 @@ export function EventCard({ item, agenteAtiende, onEditar, onCerrar, onEnviar, o
           )}
         </View>
       )}
+      {item.estatus === 'en_curso' && !!onPedirAmbulancia && (
+        <View style={styles.ambulancia}>
+          <Button label="Pedir ambulancia" icon="ambulancia" variant="outline" onPress={onPedirAmbulancia} disabled={enviando} />
+        </View>
+      )}
 
       <CompletarEventoSheet
         visible={cerrarVisible}
@@ -159,6 +167,10 @@ const styles = StyleSheet.create({
   headerText: {
     flex: 1,
     gap: 6,
+  },
+  ambulancia: {
+    paddingHorizontal: 14,
+    paddingBottom: 14,
   },
   badges: {
     alignItems: 'flex-end',

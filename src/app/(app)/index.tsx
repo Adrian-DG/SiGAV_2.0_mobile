@@ -16,7 +16,12 @@ import { Palette } from '@/constants/colors';
 import { useSession } from '@/contexts/auth-context';
 import { AvisoVencimiento } from '@/features/auth/aviso-vencimiento';
 import { completarEvento, getDenominacionActual, getEstadisticasEventosHoy } from '@/features/events/api';
-import { agentesDeLaUnidad, describirAgente } from '@/lib/jwt';
+import { agentesDeLaUnidad, describirAgente, esPrehospitalaria } from '@/lib/jwt';
+import { solicitarAmbulancia } from '@/features/prehospitalaria/api';
+import { SolicitarAmbulanciaSheet } from '@/features/prehospitalaria/components/solicitar-ambulancia-sheet';
+import { purgarAtencionesEnviadas } from '@/features/prehospitalaria/local/atenciones-local';
+import { enviarAtencionesPendientes } from '@/features/prehospitalaria/local/enviar-atenciones';
+import { publicarEventoEnCurso } from '@/features/prehospitalaria/local/publicar-evento';
 import { EventCard } from '@/features/events/components/event-card';
 import { PendientesOtrasSesiones } from '@/features/events/components/pendientes-otras-sesiones';
 import { UnitSummaryCard } from '@/features/events/components/unit-summary-card';
@@ -89,8 +94,12 @@ export default function HomeScreen() {
   // "Reintentar" button re-fetch without exposing the fetchers themselves outside the effects.
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [enviandoTodos, setEnviandoTodos] = useState(false);
+  // Evento para el que se pide ambulancia: asignado (ya en el centro) o propio del dispositivo
+  const [pedidoAmbulancia, setPedidoAmbulancia] = useState<{ serverId: number | null; localId: number | null } | null>(null);
 
   const token = session?.token;
+  // Ambulancia: en los eventos donde la designaron registra la atención de los pacientes
+  const esAmbulancia = !!session && esPrehospitalaria(session.agente);
   const unidadId = session?.agente.unidadId;
 
   const agenteId = sesion?.agenteId;
@@ -217,6 +226,7 @@ export default function HomeScreen() {
       .catch(() => {
         // Se intentará en la próxima apertura
       });
+    purgarAtencionesEnviadas(db, new Date()).catch(() => {});
   }, [db]);
 
   // ------------------------------------------------------------------ Envío de los por enviar
@@ -280,6 +290,7 @@ export default function HomeScreen() {
   useEffect(() => {
     const recuperada = !conexionAnterior.current && isConnected;
     conexionAnterior.current = isConnected;
+    if (recuperada) void enviarAtencionesGuardadas();
     if (!recuperada || porEnviarAhora === 0) return;
     void enviarPorEnviar().then((resultado) => {
       if (!resultado || resultado.total === 0) return;
@@ -308,6 +319,7 @@ export default function HomeScreen() {
       if (!sesion) return;
       const red = await NetInfo.fetch();
       if (red.isConnected === false || red.isInternetReachable === false) return;
+      await enviarAtencionesGuardadas();
       const pendientes = await contarEventosLocales(db, sesion);
       if (pendientes.por_enviar === 0) return;
       const resultado = await enviarPorEnviar();
@@ -331,6 +343,42 @@ export default function HomeScreen() {
       suscripcion.remove();
     };
   }, [token, agenteId, unidadId]);
+
+  /** Atenciones prehospitalarias que quedaron en cola (sin señal o con la API caída). */
+  async function enviarAtencionesGuardadas() {
+    if (!token || !sesion) return;
+    try {
+      const enviadas = await enviarAtencionesPendientes(db, token, sesion);
+      if (enviadas === 0) return;
+      toast.mostrar({
+        mensaje: enviadas === 1 ? 'Se envió la atención prehospitalaria pendiente' : `Se enviaron ${enviadas} atenciones pendientes`,
+        icono: 'exito',
+      });
+      refetchAll();
+    } catch {
+      // Siguen en cola: se reintentan en el próximo ciclo
+    }
+  }
+
+  /**
+   * Pide una ambulancia a la central. Un evento propio solo vive en el teléfono: se publica antes en
+   * el centro (en curso) para que la central lo vea y pueda designar la ambulancia.
+   */
+  async function confirmarPedidoAmbulancia(datos: { cantidadPacientes: number | null; comentario: string | null }) {
+    if (!token || !sesion || !pedidoAmbulancia) return;
+    try {
+      const eventoId = pedidoAmbulancia.serverId ?? (await publicarEventoEnCurso(db, token, sesion, pedidoAmbulancia.localId!));
+      await solicitarAmbulancia(token, eventoId, datos);
+      toast.mostrar({ mensaje: `Ambulancia pedida para el evento No. ${eventoId}. La central le avisará cuál va.`, icono: 'exito' });
+    } catch (error) {
+      throw new Error(describirError(error));
+    } finally {
+      refetchAll();
+    }
+  }
+
+  const abrirAtencion = (eventoId: number) =>
+    router.push({ pathname: '/atencion/[eventoId]', params: { eventoId: String(eventoId) } });
 
   /** Acción sobre un evento asignado: si falla se avisa; siempre se refresca la lista. */
   async function operarAsignado(accion: () => Promise<unknown>, titulo: string) {
@@ -590,6 +638,12 @@ export default function HomeScreen() {
                     onConfirmarLlegadaApoyo={() =>
                       operarAsignado(() => confirmarLlegadaApoyo(token, evento.id), 'No se pudo registrar la llegada')
                     }
+                    onPedirAmbulancia={
+                      evento.estado !== EstadoEventoValue.Completado
+                        ? () => setPedidoAmbulancia({ serverId: evento.id, localId: null })
+                        : undefined
+                    }
+                    onAtender={esAmbulancia ? () => abrirAtencion(evento.id) : undefined}
                   />
                 ))}
               </View>
@@ -624,6 +678,7 @@ export default function HomeScreen() {
             onCerrar={(tipoCierreId) => cerrar(item, tipoCierreId)}
             onEnviar={() => enviar(item)}
             onDescartar={item.serverId == null ? () => descartar(item) : undefined}
+            onPedirAmbulancia={() => setPedidoAmbulancia({ serverId: item.serverId, localId: item.localId })}
           />
         )}
         ItemSeparatorComponent={() => <View style={styles.separator} />}
@@ -642,6 +697,13 @@ export default function HomeScreen() {
       />
 
       <Fab icon="agregar" label="Nuevo evento" onPress={() => router.push('/events/new')} />
+
+      <SolicitarAmbulanciaSheet
+        visible={!!pedidoAmbulancia}
+        eventoId={pedidoAmbulancia?.serverId ?? null}
+        onClose={() => setPedidoAmbulancia(null)}
+        onConfirm={confirmarPedidoAmbulancia}
+      />
     </SafeAreaView>
   );
 }

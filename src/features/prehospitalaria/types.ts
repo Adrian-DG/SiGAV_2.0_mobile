@@ -1,4 +1,4 @@
-import type { Sexo } from '@/features/events/types';
+import type { Sexo, TipoApoyo } from '@/features/events/types';
 
 // Enums de Backend/Domain/Enums/PrehospitalariaEnums.cs (empiezan en 1).
 
@@ -112,9 +112,10 @@ export type AtencionPacienteRequest = {
 
 export type RegistrarAtencionesResult = { eventoId: number; ciudadanoIds: number[] };
 
-/** Mirrors SolicitudesAmbulancia.cs SolicitudAmbulanciaViewModel. */
-export type SolicitudAmbulancia = {
+/** Mirrors SolicitudesApoyo.cs SolicitudApoyoViewModel (ambulancia o grúa). */
+export type SolicitudApoyo = {
   id: number;
+  tipo: TipoApoyo;
   solicitadaUtc: string;
   unidadId: number;
   ficha: string;

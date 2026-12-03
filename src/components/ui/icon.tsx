@@ -12,6 +12,7 @@ const ICONOS = {
   agregar: { ios: 'plus', android: 'add' },
   alerta: { ios: 'exclamationmark.triangle', android: 'warning' },
   ambulancia: { ios: 'cross.case.fill', android: 'ambulance' },
+  grua: { ios: 'truck.box.fill', android: 'local_shipping' },
   signosVitales: { ios: 'heart.text.square', android: 'monitor_heart' },
   atras: { ios: 'chevron.left', android: 'arrow_back' },
   camara: { ios: 'camera.fill', android: 'photo_camera' },

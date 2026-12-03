@@ -17,7 +17,7 @@ import { useSession } from '@/contexts/auth-context';
 import { listarHospitales } from '@/features/catalogos/local/catalogos-local';
 import { useSesionEvento } from '@/features/events/local/use-sesion-evento';
 import { formatIdentificacion } from '@/features/events/form/evento-form';
-import { RolCiudadanoValue } from '@/features/events/types';
+import { RolCiudadanoValue, TipoApoyoValue } from '@/features/events/types';
 import { getEventoParaAtencion, getPersonalPrehospitalario, type EventoParaAtencion } from '@/features/prehospitalaria/api';
 import { AtencionEditor } from '@/features/prehospitalaria/components/atencion-editor';
 import {
@@ -250,7 +250,7 @@ export default function AtencionEventoScreen() {
               </View>
               <Text style={styles.lugar}>{[evento.direccion, evento.municipio, evento.provincia].filter(Boolean).join(' · ')}</Text>
               {!!evento.comentario && <Text style={styles.comentario}>{evento.comentario}</Text>}
-              {evento.solicitudesAmbulancia?.map((s) => (
+              {evento.solicitudesApoyo?.filter((s) => s.tipo === TipoApoyoValue.Ambulancia).map((s) => (
                 <Text key={s.id} style={styles.pedido}>
                   {s.ficha} pidió ambulancia{s.cantidadPacientes ? ` · ${s.cantidadPacientes} pacientes` : ''}
                   {s.comentario ? `: ${s.comentario}` : ''}

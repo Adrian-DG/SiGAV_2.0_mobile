@@ -5,16 +5,21 @@ import type {
   AtencionPacienteRequest,
   PersonalPrehospitalario,
   RegistrarAtencionesResult,
-  SolicitudAmbulancia,
+  SolicitudApoyo,
 } from './types';
-import type { CategoriaEvento, RolCiudadano, Sexo } from '@/features/events/types';
+import type { CategoriaEvento, RolCiudadano, Sexo, TipoApoyo } from '@/features/events/types';
 
 /**
- * POST /api/eventos/{id}/solicitud-ambulancia — la unidad en campo pide una ambulancia a la central,
- * que la designa. 409 si ya hay un pedido pendiente.
+ * POST /api/eventos/{id}/solicitud-apoyo — la unidad en campo pide apoyo: ambulancia (la designa
+ * Prehospitalaria; con la cantidad de pacientes) o grúa (la designa el call center). 409 si ya hay un
+ * pedido pendiente de ese tipo.
  */
-export function solicitarAmbulancia(token: string, eventoId: number, body: { cantidadPacientes: number | null; comentario: string | null }) {
-  return apiRequest<SolicitudAmbulancia>(`/eventos/${eventoId}/solicitud-ambulancia`, { method: 'POST', token, body });
+export function solicitarApoyo(
+  token: string,
+  eventoId: number,
+  body: { tipo: TipoApoyo; cantidadPacientes: number | null; comentario: string | null },
+) {
+  return apiRequest<SolicitudApoyo>(`/eventos/${eventoId}/solicitud-apoyo`, { method: 'POST', token, body });
 }
 
 /**
@@ -25,7 +30,7 @@ export function registrarAtenciones(token: string, eventoId: number, pacientes: 
   return apiRequest<RegistrarAtencionesResult>(`/eventos/${eventoId}/atenciones`, { method: 'PUT', token, body: { pacientes } });
 }
 
-/** PATCH /api/eventos/{id}/retirar-apoyo — la ambulancia terminó su parte y queda libre. */
+/** PATCH /api/eventos/{id}/retirar-apoyo — la unidad de apoyo (ambulancia o grúa) terminó su parte y queda libre. */
 export function retirarApoyo(token: string, eventoId: number) {
   return apiRequest<void>(`/eventos/${eventoId}/retirar-apoyo`, { method: 'PATCH', token });
 }
@@ -68,7 +73,7 @@ export type EventoParaAtencion = {
     edad: number | null;
     atencion?: AtencionDetalle | null;
   }[];
-  solicitudesAmbulancia?: SolicitudAmbulancia[] | null;
+  solicitudesApoyo?: SolicitudApoyo[] | null;
 };
 
 export function getEventoParaAtencion(token: string, eventoId: number) {

@@ -17,8 +17,8 @@ import { useSession } from '@/contexts/auth-context';
 import { AvisoVencimiento } from '@/features/auth/aviso-vencimiento';
 import { completarEvento, getDenominacionActual, getEstadisticasEventosHoy } from '@/features/events/api';
 import { agentesDeLaUnidad, describirAgente, esPrehospitalaria } from '@/lib/jwt';
-import { solicitarAmbulancia } from '@/features/prehospitalaria/api';
-import { SolicitarAmbulanciaSheet } from '@/features/prehospitalaria/components/solicitar-ambulancia-sheet';
+import { retirarApoyo, solicitarApoyo } from '@/features/prehospitalaria/api';
+import { SolicitarApoyoSheet } from '@/features/prehospitalaria/components/solicitar-apoyo-sheet';
 import { purgarAtencionesEnviadas } from '@/features/prehospitalaria/local/atenciones-local';
 import { enviarAtencionesPendientes } from '@/features/prehospitalaria/local/enviar-atenciones';
 import { publicarEventoEnCurso } from '@/features/prehospitalaria/local/publicar-evento';
@@ -41,7 +41,14 @@ import {
 import { tomarPestanaInicio } from '@/features/events/local/pestana-inicio';
 import { Icon } from '@/components/ui/icon';
 import { useSesionEvento } from '@/features/events/local/use-sesion-evento';
-import { EstadoEventoValue, type DenominacionActual, type ResumenEventos } from '@/features/events/types';
+import {
+  EstadoEventoValue,
+  TIPO_APOYO_LABELS,
+  TipoApoyoValue,
+  type DenominacionActual,
+  type ResumenEventos,
+  type TipoApoyo,
+} from '@/features/events/types';
 import { ApiError, NETWORK_ERROR_STATUS } from '@/lib/api-client';
 import { cambiarAgenteEvento, confirmarLlegadaApoyo, getEventosAsignados, iniciarEvento, type EventoAsignado } from '@/features/events/asignados/api';
 import { abrirAsignadoEnDispositivo } from '@/features/events/asignados/importar';
@@ -95,7 +102,7 @@ export default function HomeScreen() {
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [enviandoTodos, setEnviandoTodos] = useState(false);
   // Evento para el que se pide ambulancia: asignado (ya en el centro) o propio del dispositivo
-  const [pedidoAmbulancia, setPedidoAmbulancia] = useState<{ serverId: number | null; localId: number | null } | null>(null);
+  const [pedidoApoyo, setPedidoApoyo] = useState<{ serverId: number | null; localId: number | null } | null>(null);
 
   const token = session?.token;
   // Ambulancia: en los eventos donde la designaron registra la atención de los pacientes
@@ -361,15 +368,20 @@ export default function HomeScreen() {
   }
 
   /**
-   * Pide una ambulancia a la central. Un evento propio solo vive en el teléfono: se publica antes en
-   * el centro (en curso) para que la central lo vea y pueda designar la ambulancia.
+   * Pide apoyo (ambulancia o grúa). Un evento propio solo vive en el teléfono: se publica antes en
+   * el centro (en curso) para que se vea y se pueda designar la unidad de apoyo.
    */
-  async function confirmarPedidoAmbulancia(datos: { cantidadPacientes: number | null; comentario: string | null }) {
-    if (!token || !sesion || !pedidoAmbulancia) return;
+  async function confirmarPedidoApoyo(datos: { tipo: TipoApoyo; cantidadPacientes: number | null; comentario: string | null }) {
+    if (!token || !sesion || !pedidoApoyo) return;
     try {
-      const eventoId = pedidoAmbulancia.serverId ?? (await publicarEventoEnCurso(db, token, sesion, pedidoAmbulancia.localId!));
-      await solicitarAmbulancia(token, eventoId, datos);
-      toast.mostrar({ mensaje: `Ambulancia pedida para el evento No. ${eventoId}. La central le avisará cuál va.`, icono: 'exito' });
+      const eventoId = pedidoApoyo.serverId ?? (await publicarEventoEnCurso(db, token, sesion, pedidoApoyo.localId!));
+      await solicitarApoyo(token, eventoId, datos);
+      const quien = datos.tipo === TipoApoyoValue.Grua ? 'El call center' : 'Prehospitalaria';
+      const nombre = TIPO_APOYO_LABELS[datos.tipo];
+      toast.mostrar({
+        mensaje: `${nombre.charAt(0).toUpperCase()}${nombre.slice(1)} pedida para el evento No. ${eventoId}. ${quien} le avisará cuál va.`,
+        icono: 'exito',
+      });
     } catch (error) {
       throw new Error(describirError(error));
     } finally {
@@ -638,12 +650,13 @@ export default function HomeScreen() {
                     onConfirmarLlegadaApoyo={() =>
                       operarAsignado(() => confirmarLlegadaApoyo(token, evento.id), 'No se pudo registrar la llegada')
                     }
-                    onPedirAmbulancia={
+                    onPedirApoyo={
                       evento.estado !== EstadoEventoValue.Completado
-                        ? () => setPedidoAmbulancia({ serverId: evento.id, localId: null })
+                        ? () => setPedidoApoyo({ serverId: evento.id, localId: null })
                         : undefined
                     }
                     onAtender={esAmbulancia ? () => abrirAtencion(evento.id) : undefined}
+                    onRetirarApoyo={() => operarAsignado(() => retirarApoyo(token, evento.id), 'No se pudo finalizar el apoyo')}
                   />
                 ))}
               </View>
@@ -678,7 +691,7 @@ export default function HomeScreen() {
             onCerrar={(tipoCierreId) => cerrar(item, tipoCierreId)}
             onEnviar={() => enviar(item)}
             onDescartar={item.serverId == null ? () => descartar(item) : undefined}
-            onPedirAmbulancia={() => setPedidoAmbulancia({ serverId: item.serverId, localId: item.localId })}
+            onPedirApoyo={() => setPedidoApoyo({ serverId: item.serverId, localId: item.localId })}
           />
         )}
         ItemSeparatorComponent={() => <View style={styles.separator} />}
@@ -698,11 +711,11 @@ export default function HomeScreen() {
 
       <Fab icon="agregar" label="Nuevo evento" onPress={() => router.push('/events/new')} />
 
-      <SolicitarAmbulanciaSheet
-        visible={!!pedidoAmbulancia}
-        eventoId={pedidoAmbulancia?.serverId ?? null}
-        onClose={() => setPedidoAmbulancia(null)}
-        onConfirm={confirmarPedidoAmbulancia}
+      <SolicitarApoyoSheet
+        visible={!!pedidoApoyo}
+        eventoId={pedidoApoyo?.serverId ?? null}
+        onClose={() => setPedidoApoyo(null)}
+        onConfirm={confirmarPedidoApoyo}
       />
     </SafeAreaView>
   );

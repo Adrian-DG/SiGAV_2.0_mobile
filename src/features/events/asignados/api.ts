@@ -1,6 +1,6 @@
 import { apiRequest } from '@/lib/api-client';
 
-import type { CategoriaEvento, EstadoEvento } from '../types';
+import type { CategoriaEvento, EstadoEvento, TipoApoyo } from '../types';
 
 /** Mirrors Application/Features/Operaciones/Eventos/GetEventosAsignados.cs EventoAsignadoViewModel. */
 export type EventoAsignado = {
@@ -21,14 +21,18 @@ export type EventoAsignado = {
   rol: number;
   /** Agente de la unidad que lo atiende (el de la sesión o su componente). */
   agenteId: number;
-  /** Apoyo solicitado (la ambulancia): cuándo lo pidió la central y cuándo llegó (null = aún no). */
+  /** Apoyo solicitado (ambulancia o grúa): cuándo se designó y cuándo llegó (null = aún no). */
   fechaHoraSolicitadoApoyo?: string | null;
   fechaHoraLlegadaApoyo?: string | null;
+  /** Si la unidad es de apoyo: ambulancia o grúa (según el nivel de su denominación); null si no. */
+  tipoApoyo?: TipoApoyo | null;
+  /** Apoyos pedidos en el evento que aún no se designan. */
+  apoyosPendientes?: TipoApoyo[] | null;
 };
 
 /**
  * GET /api/eventos/asignados — eventos pendientes o en curso de la unidad de la sesión (los crea el
- * call center). Una ambulancia designada lo sigue viendo hasta terminar su participación, aunque la
+ * call center). Una ambulancia o grúa designada lo sigue viendo hasta terminar su participación, aunque la
  * unidad principal ya lo haya completado. A diferencia de los que registra el agente, viven en el servidor: no se guardan en
  * el dispositivo y requieren conexión.
  */

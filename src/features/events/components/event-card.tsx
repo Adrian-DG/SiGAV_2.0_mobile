@@ -38,8 +38,8 @@ type EventCardProps = {
   onEnviar: () => Promise<void>;
   /** Borra el evento del dispositivo (pide confirmación). Solo los propios: un asignado lo anula el centro. */
   onDescartar?: () => void;
-  /** Pide una ambulancia a la central (solo en curso; requiere conexión). */
-  onPedirAmbulancia?: () => void;
+  /** Pide apoyo: ambulancia o grúa (solo en curso; requiere conexión). */
+  onPedirApoyo?: () => void;
 };
 
 /**
@@ -48,7 +48,7 @@ type EventCardProps = {
  *  - por enviar: Editar · Enviar (y cambiar el tipo de cierre)
  *  - enviado:    solo lectura
  */
-export function EventCard({ item, agenteAtiende, onEditar, onCerrar, onEnviar, onDescartar, onPedirAmbulancia }: EventCardProps) {
+export function EventCard({ item, agenteAtiende, onEditar, onCerrar, onEnviar, onDescartar, onPedirApoyo }: EventCardProps) {
   const [expanded, setExpanded] = useState(false);
   const [cerrarVisible, setCerrarVisible] = useState(false);
   const [enviando, setEnviando] = useState(false);
@@ -136,9 +136,9 @@ export function EventCard({ item, agenteAtiende, onEditar, onCerrar, onEnviar, o
           )}
         </View>
       )}
-      {item.estatus === 'en_curso' && !!onPedirAmbulancia && (
+      {item.estatus === 'en_curso' && !!onPedirApoyo && (
         <View style={styles.ambulancia}>
-          <Button label="Pedir ambulancia" icon="ambulancia" variant="outline" onPress={onPedirAmbulancia} disabled={enviando} />
+          <Button label="Pedir apoyo" icon="agregar" variant="outline" onPress={onPedirApoyo} disabled={enviando} />
         </View>
       )}
 

@@ -9,6 +9,18 @@ export const EstadoEventoValue = {
 } as const;
 export type EstadoEvento = (typeof EstadoEventoValue)[keyof typeof EstadoEventoValue];
 
+/** Domain/Enums/TipoApoyoEnum.cs: apoyo que pide la unidad en campo (la ambulancia la designa Prehospitalaria; la grúa, el call center). */
+export const TipoApoyoValue = {
+  Ambulancia: 1,
+  Grua: 2,
+} as const;
+export type TipoApoyo = (typeof TipoApoyoValue)[keyof typeof TipoApoyoValue];
+
+export const TIPO_APOYO_LABELS: Record<TipoApoyo, string> = {
+  [TipoApoyoValue.Ambulancia]: 'ambulancia',
+  [TipoApoyoValue.Grua]: 'grúa',
+};
+
 export const CategoriaEventoValue = {
   Asistencia: 1,
   Accidente: 2,

@@ -9,7 +9,7 @@ import { mostrarAlerta, prepararAlertas } from './alertas';
 
 /** Mirrors Application/Contracts/Notificaciones/INotificadorUnidades.cs NotificacionUnidad. */
 export type NotificacionUnidad = {
-  tipo: 'general' | 'evento-asignado' | 'apoyo-solicitado' | 'evento-anulado';
+  tipo: 'general' | 'evento-asignado' | 'apoyo-solicitado' | 'apoyo-designado' | 'evento-anulado';
   titulo: string;
   mensaje: string;
   fechaUtc: string;

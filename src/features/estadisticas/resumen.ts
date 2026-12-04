@@ -52,7 +52,7 @@ export function desglosePorNivel(datos: EstadisticasEventos): Desglose {
   if (datos.alcance.jerarquia === JerarquiaValue.Tramo) {
     const tramos = datos.zonas
       .flatMap((r) => r.tramos)
-      .sort((a, b) => b.resumen.totalEventos - a.resumen.totalEventos || a.tramo.localeCompare(b.tramo));
+      .sort((a, b) => b.resumen.totalEventos - a.resumen.totalEventos || (a.tramo ?? '').localeCompare(b.tramo ?? ''));
     return { tipo: 'tramos', tramos };
   }
   return { tipo: 'zonas', zonas: datos.zonas };

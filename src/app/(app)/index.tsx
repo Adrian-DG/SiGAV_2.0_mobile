@@ -23,6 +23,7 @@ import { purgarAtencionesEnviadas } from '@/features/prehospitalaria/local/atenc
 import { enviarAtencionesPendientes } from '@/features/prehospitalaria/local/enviar-atenciones';
 import { publicarEventoEnCurso } from '@/features/prehospitalaria/local/publicar-evento';
 import { EventCard } from '@/features/events/components/event-card';
+import { TipoRegistroSheet } from '@/features/events/components/tipo-registro-sheet';
 import { PendientesOtrasSesiones } from '@/features/events/components/pendientes-otras-sesiones';
 import { UnitSummaryCard } from '@/features/events/components/unit-summary-card';
 import { cerradoYaNoSeEnvia, describirError, enviarEventoLocal } from '@/features/events/local/enviar-evento';
@@ -103,6 +104,8 @@ export default function HomeScreen() {
   const [enviandoTodos, setEnviandoTodos] = useState(false);
   // Evento para el que se pide ambulancia: asignado (ya en el centro) o propio del dispositivo
   const [pedidoApoyo, setPedidoApoyo] = useState<{ serverId: number | null; localId: number | null } | null>(null);
+  // Nuevo evento: primero se elige accidente (reporte rápido) o asistencia (formulario completo)
+  const [eligiendoTipo, setEligiendoTipo] = useState(false);
 
   const token = session?.token;
   // Ambulancia: en los eventos donde la designaron registra la atención de los pacientes
@@ -709,7 +712,16 @@ export default function HomeScreen() {
         }
       />
 
-      <Fab icon="agregar" label="Nuevo evento" onPress={() => router.push('/events/new')} />
+      <Fab icon="agregar" label="Nuevo evento" onPress={() => setEligiendoTipo(true)} />
+
+      <TipoRegistroSheet
+        visible={eligiendoTipo}
+        onClose={() => setEligiendoTipo(false)}
+        onElegir={(tipo) => {
+          setEligiendoTipo(false);
+          router.push(tipo === 'accidente' ? '/events/accidente' : '/events/new');
+        }}
+      />
 
       <SolicitarApoyoSheet
         visible={!!pedidoApoyo}

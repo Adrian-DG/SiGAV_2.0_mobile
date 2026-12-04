@@ -58,7 +58,7 @@ import { useUbicacionActual } from '@/hooks/use-ubicacion-actual';
 import { agentesDeLaUnidad, describirAgente } from '@/lib/jwt';
 import { secureStorage } from '@/lib/storage';
 
-const ULTIMO_MUNICIPIO_KEY = 'sigav_movil_ultimo_municipio';
+export const ULTIMO_MUNICIPIO_KEY = 'sigav_movil_ultimo_municipio';
 
 /**
  * Lo que se está agregando o editando: ocupa toda la pantalla en lugar del formulario.
@@ -525,6 +525,7 @@ export function EventoFormulario({
             <>
               {problemas.length > 0 && <ResumenProblemas problemas={problemas} />}
               {!!aviso && <Text style={styles.aviso}>{aviso}</Text>}
+              {esNuevo && form.vehiculos.length === 0 && form.involucrados.length === 0 && <GuiaRegistro />}
               {catalogos.disponibles === false && (
                 <Card style={styles.card}>
                   <Text style={styles.aviso}>
@@ -699,8 +700,8 @@ export function EventoFormulario({
                 <Card style={styles.card}>
                   <TiposEventoSelector
                     tipos={tipos.items}
-                    label="¿Algo más atendido en la vía?"
-                    ayuda="Solo lo que no corresponde a un vehículo ni a una persona: obstáculo, derrame, animal en la vía…"
+                    label="Tipos del evento en general"
+                    ayuda="Lo que no corresponde a un vehículo ni a una persona (obstáculo, derrame, animal en la vía…) o el tipo de accidente indicado en el reporte rápido."
                     value={form.tipoEventoIds}
                     onChange={(tipoEventoIds) => setForm((f) => ({ ...f, tipoEventoIds }))}
                   />
@@ -772,6 +773,28 @@ export function EventoFormulario({
   );
 }
 
+const PASOS_REGISTRO = [
+  'Agregue el vehículo y marque lo que pasó (neumático, combustible…).',
+  'Desde el vehículo, agregue al conductor y a los pasajeros.',
+  'Guarde: queda en «En curso» y puede editarlo cuantas veces quiera antes de enviarlo.',
+];
+
+/** Cómo se llena el formulario, mientras el evento nuevo aún no tiene vehículos ni personas. */
+function GuiaRegistro() {
+  return (
+    <View style={styles.guia}>
+      {PASOS_REGISTRO.map((texto, i) => (
+        <View key={i} style={styles.guiaPaso}>
+          <View style={styles.guiaNumero}>
+            <Text style={styles.guiaNumeroTexto}>{i + 1}</Text>
+          </View>
+          <Text style={styles.guiaTexto}>{texto}</Text>
+        </View>
+      ))}
+    </View>
+  );
+}
+
 /** Lo que falta para guardar, arriba del formulario. Tocar uno de un vehículo o persona lo abre. */
 function ResumenProblemas({ problemas }: { problemas: Problema[] }) {
   return (
@@ -837,7 +860,7 @@ type EstadoGpsProps = {
 };
 
 /** Estado de la ubicación en una línea de color: verde lista, ámbar buscando, rojo sin ubicación. */
-function EstadoGps({ capturar, estado, ubicacion, conservaGuardada = false, onReintentar }: EstadoGpsProps) {
+export function EstadoGps({ capturar, estado, ubicacion, conservaGuardada = false, onReintentar }: EstadoGpsProps) {
   // Sin la nueva ubicación no se pierde la anterior: se avisa en ámbar, no como si no hubiera ninguna
   const fallo = estado === 'denegada' ? 'Sin permiso de ubicación' : 'No se pudo obtener la ubicación';
   if (capturar && conservaGuardada && estado !== 'lista' && estado !== 'buscando') {
@@ -902,6 +925,18 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
   },
+  guia: { gap: 10, padding: 14, borderRadius: 16, backgroundColor: Palette.primary[50] },
+  guiaPaso: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
+  guiaNumero: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: Palette.primary[700],
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  guiaNumeroTexto: { color: Palette.white, fontWeight: '800', fontSize: 13 },
+  guiaTexto: { flex: 1, fontSize: 15, lineHeight: 21, color: Palette.neutral[800] },
   gps: {
     flexDirection: 'row',
     alignItems: 'center',

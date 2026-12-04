@@ -8,18 +8,27 @@ import { ScreenHeader } from '@/components/screen-header';
 import { Button } from '@/components/ui/button';
 import { EmptyState } from '@/components/ui/empty-state';
 import { IconButton } from '@/components/ui/icon-button';
+import { useToast } from '@/components/ui/toast';
 import { Palette } from '@/constants/colors';
+import { useSession } from '@/contexts/auth-context';
 import { EventoFormulario } from '@/features/events/components/evento-formulario';
+import { describirError, publicarCambios } from '@/features/events/local/enviar-evento';
 import { guardarEventoLocal, obtenerEventoLocal, type EventoLocal } from '@/features/events/local/eventos-local';
 import { useSesionEvento } from '@/features/events/local/use-sesion-evento';
 
 type Carga = { estado: 'cargando' } | { estado: 'listo'; evento: EventoLocal } | { estado: 'no-disponible'; mensaje: string };
 
-/** Editar un evento guardado en el dispositivo. Los cambios quedan locales hasta que se envíe. */
+/**
+ * Editar un evento guardado en el dispositivo. Si la central ya lo tiene (reporte rápido o asignado), cada
+ * cambio guardado se le envía enseguida; sin señal queda pendiente y se envía solo al volver. Si no, los
+ * cambios quedan en el teléfono hasta cerrarlo y enviarlo.
+ */
 export default function EditEventScreen() {
   const router = useRouter();
   const db = useSQLiteContext();
   const sesion = useSesionEvento();
+  const { session } = useSession();
+  const toast = useToast();
   const { id } = useLocalSearchParams<{ id: string }>();
   const localId = Number(id);
   const [carga, setCarga] = useState<Carga>({ estado: 'cargando' });
@@ -81,7 +90,7 @@ export default function EditEventScreen() {
       aviso={
         [
           evento.serverId != null
-            ? `Evento No. ${evento.serverId} asignado por el centro. Complete lo atendido; al cerrarlo y enviarlo se actualiza en el centro.`
+            ? `Evento No. ${evento.serverId}: la central ya lo tiene. Cada cambio que guarde se le envía al momento (sin señal, al volver). Las fotos van al cerrarlo y enviarlo.`
             : null,
           evento.tipoCierreId != null
             ? `Cerrado como "${evento.tipoCierre ?? `tipo #${evento.tipoCierreId}`}". Puede corregirlo hasta enviarlo.`
@@ -93,6 +102,13 @@ export default function EditEventScreen() {
       onGuardar={async (form, tipos, sesionForm) => {
         if (!sesionForm) throw new Error('La sesión no tiene agente o unidad: vuelva a iniciar sesión.');
         await guardarEventoLocal(db, form, sesionForm, tipos, new Date(), evento.localId);
+        // La central ya lo tiene: se le envían los cambios sin hacer esperar al agente
+        if (evento.serverId != null && session?.token)
+          void publicarCambios(db, session.token, sesionForm, evento.localId)
+            .then((llego) => {
+              if (!llego) toast.mostrar({ mensaje: 'Sin señal: los cambios se enviarán a la central al volver', icono: 'error' });
+            })
+            .catch((error) => toast.mostrar({ mensaje: describirError(error), icono: 'error' }));
       }}
     />
   );

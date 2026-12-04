@@ -332,6 +332,9 @@ export function toPacienteRequest(p: PacienteForm): AtencionPacienteRequest {
     telefono: textoONull(p.telefono),
     nacionalidadId: null,
     edad: edadONull(p.edad),
+    // La persona que ya está en el evento (la registró la vial o es un herido sin identificar del reporte
+    // rápido): la central le pone la atención a ella en lugar de crear otra
+    ciudadanoId: p.ciudadanoId,
   };
 }
 

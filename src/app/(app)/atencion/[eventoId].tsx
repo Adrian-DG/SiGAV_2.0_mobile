@@ -36,6 +36,8 @@ import { useNetworkStatus } from '@/hooks/use-network-status';
 
 type Persona = EventoParaAtencion['ciudadanos'][number];
 
+const nombreDe = (c: Persona) => `${c.nombre ?? ''} ${c.apellido ?? ''}`.trim() || c.identificacion || null;
+
 const ROL_PERSONA: Record<number, string> = { 1: 'Conductor', 2: 'Pasajero', 3: 'Peatón', 4: 'Paciente', 5: 'Otro' };
 
 /** Persona que registró la vial, como paciente a atender (con su atención si ya tenía una). */
@@ -305,11 +307,12 @@ export default function AtencionEventoScreen() {
               <Text style={styles.titulo} accessibilityRole="header">
                 Personas registradas en el evento
               </Text>
-              {sinAtender.map((c) => (
+              {sinAtender.map((c, i) => (
+                // Los heridos del reporte rápido llegan sin nombre: se numeran para distinguirlos
                 <Card key={c.id} style={styles.persona}>
                   <View style={styles.flex}>
                     <Text style={styles.nombre}>
-                      {`${c.nombre ?? ''} ${c.apellido ?? ''}`.trim() || c.identificacion || 'Persona sin identificar'}
+                      {nombreDe(c) ?? `Herido sin identificar ${sinAtender.slice(0, i + 1).filter((x) => !nombreDe(x)).length}`}
                     </Text>
                     <Text style={styles.detalle}>
                       {ROL_PERSONA[c.rol]}

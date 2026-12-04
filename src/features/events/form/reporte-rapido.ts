@@ -4,12 +4,15 @@
  * En un accidente con heridos el agente muchas veces no puede tomar cédulas ni placas al llegar:
  * primero hay que avisar a la central y pedir la ambulancia. El reporte rápido pide solo lo
  * esencial (ubicación, qué pasó, cuántas personas, una descripción y el apoyo) y crea el evento
- * "en curso". Vehículos y personas se completan después, editando el evento desde «En curso».
+ * "en curso". Cada herido indicado entra como paciente sin identificar (la central y la ambulancia los ven
+ * desde el primer momento, y el evento queda con prioridad crítica); vehículos y datos de cada persona se
+ * completan después, editando el evento desde «En curso».
  */
-import { nuevoEventoForm, type EventoForm, type Ubicacion } from './evento-form';
+import { RolCiudadanoValue } from '../types';
+import { MAX_PERSONAS, nuevoEventoForm, nuevoInvolucrado, type EventoForm, type InvolucradoForm, type Ubicacion } from './evento-form';
 
-/** Personas que puede indicar el agente (mismo tope que la cantidad de pacientes de un pedido de ambulancia). */
-export const MAX_PERSONAS_REPORTE = 99;
+/** Heridos que puede indicar el agente: cada uno es una persona del evento (Evento.MaxCiudadanos). */
+export const MAX_PERSONAS_REPORTE = MAX_PERSONAS;
 
 export type ReporteRapido = {
   ubicacion: Ubicacion | null;
@@ -17,7 +20,7 @@ export type ReporteRapido = {
   municipioId: number | null;
   /** Tipos de accidente (Choque, Volcadura…): la API exige al menos uno. */
   tipoEventoIds: number[];
-  /** Personas involucradas, aproximado (para dimensionar la ambulancia). */
+  /** Personas heridas: se agregan como pacientes sin identificar (y dimensionan la ambulancia). */
   personas: number;
   /** Tipo de vehículo, color, situación… */
   comentario: string;
@@ -46,7 +49,7 @@ export function validarReporte(r: ReporteRapido): ErroresReporte {
   if (!r.ubicacion) errores.ubicacion = 'Espere la ubicación del GPS.';
   if (!r.municipioId) errores.municipio = 'Seleccione el municipio.';
   if (r.tipoEventoIds.length === 0) errores.tipos = 'Indique qué pasó.';
-  if (r.pedirAmbulancia && r.personas < 1) errores.personas = 'Para pedir la ambulancia indique cuántas personas hay.';
+  if (r.pedirAmbulancia && r.personas < 1) errores.personas = 'Para pedir la ambulancia indique cuántas personas están heridas.';
   return errores;
 }
 
@@ -54,17 +57,20 @@ export function validarReporte(r: ReporteRapido): ErroresReporte {
 export const ajustarPersonas = (actual: number, delta: number) => Math.min(MAX_PERSONAS_REPORTE, Math.max(0, actual + delta));
 
 /**
- * Comentario del evento: la cantidad de personas no tiene campo propio en el evento, así que va al
- * inicio del comentario para que la central la vea junto con la descripción.
+ * Comentario del evento: la cantidad de heridos va también al inicio del comentario, para que la central la
+ * lea junto con la descripción (las personas aún no tienen datos).
  */
 export function comentarioDelReporte(r: Pick<ReporteRapido, 'personas' | 'comentario'>): string {
   const personas =
-    r.personas > 0 ? `Personas involucradas: ${r.personas}.` : 'Personas involucradas: sin determinar.';
+    r.personas > 0 ? `Personas heridas: ${r.personas}.` : 'Personas heridas: sin determinar.';
   const descripcion = r.comentario.trim();
   return descripcion ? `${personas} ${descripcion}` : personas;
 }
 
-/** El evento que se guarda en el dispositivo y se publica en la central, sin vehículos ni personas aún. */
+/**
+ * El evento que se guarda en el dispositivo y se publica en la central: sin vehículos, con un paciente sin
+ * identificar por cada herido (con los tipos del accidente, porque aún no tiene vehículo).
+ */
 export function reporteAEventoForm(r: ReporteRapido, requestId: string, ahora: Date = new Date()): EventoForm {
   return {
     ...nuevoEventoForm(requestId, ahora),
@@ -73,6 +79,7 @@ export function reporteAEventoForm(r: ReporteRapido, requestId: string, ahora: D
     municipioId: r.municipioId,
     tipoEventoIds: [...r.tipoEventoIds],
     comentario: comentarioDelReporte(r),
+    involucrados: heridosSinIdentificar(r.personas, r.tipoEventoIds, requestId),
   };
 }
 
@@ -94,3 +101,15 @@ export const reporteTieneDatos = (r: ReporteRapido, inicial: ReporteRapido) =>
   r.pedirAmbulancia !== inicial.pedirAmbulancia ||
   r.pedirGrua !== inicial.pedirGrua ||
   r.tipoEventoIds.join() !== inicial.tipoEventoIds.join();
+
+/** N pacientes sin datos: el agente los identifica después, o la ambulancia al atenderlos. */
+export function heridosSinIdentificar(cantidad: number, tipoEventoIds: number[], prefijo: string): InvolucradoForm[] {
+  return Array.from({ length: Math.min(cantidad, MAX_PERSONAS) }, (_, i) => ({
+    ...nuevoInvolucrado(`${prefijo}-herido-${i + 1}`, RolCiudadanoValue.Paciente),
+    tipoEventoIds: [...tipoEventoIds],
+  }));
+}
+
+/** Persona sin ningún dato que la identifique (como los heridos del reporte rápido). */
+export const esSinIdentificar = (inv: Pick<InvolucradoForm, 'identificacion' | 'nombre' | 'apellido'>) =>
+  !inv.identificacion.trim() && !inv.nombre.trim() && !inv.apellido.trim();

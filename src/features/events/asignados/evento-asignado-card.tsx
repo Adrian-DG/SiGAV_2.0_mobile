@@ -5,14 +5,17 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { CategoriaBadge } from '@/components/ui/categoria-badge';
 import { Chip } from '@/components/ui/chip';
+import { PrioridadBadge } from '@/components/ui/prioridad-badge';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { Tag } from '@/components/ui/tag';
 import { Palette } from '@/constants/colors';
 import { CompletarEventoSheet } from '@/features/events/components/completar-evento-sheet';
+import { PanelApoyo } from '@/features/events/components/panel-apoyo';
 import { EstadoEventoValue, TIPO_APOYO_LABELS, TipoApoyoValue } from '@/features/events/types';
 import { describirAgente, type AgenteUnidad } from '@/lib/jwt';
 
-import type { EventoAsignado } from './api';
+import type { ApoyoEnEvento, EventoAsignado, ServicioGruaRequest } from './api';
+import { ServicioGruaSheet } from './servicio-grua-sheet';
 
 const ROL_PRINCIPAL = 1;
 const ROL_APOYO_SOLICITADO = 3;
@@ -40,6 +43,14 @@ type EventoAsignadoCardProps = {
   onRetirarApoyo?: () => Promise<void>;
   /** Ambulancia (unidad prehospitalaria): abre la atención de los pacientes (sin indicar, no se ofrece). */
   onAtender?: () => void;
+  /** Grúa: registra el remolque (placa o vehículo y destino) antes de finalizar el apoyo. */
+  onRegistrarServicioGrua?: (servicio: ServicioGruaRequest) => Promise<void>;
+  /** Unidad principal: espera el apoyo, reanuda o entrega el evento a la ambulancia (sin indicar, no se ofrece). */
+  apoyo?: {
+    onEsperar: () => Promise<void>;
+    onReanudar: () => Promise<void>;
+    onEntregar: (apoyo: ApoyoEnEvento) => Promise<void>;
+  };
 };
 
 /**
@@ -60,8 +71,11 @@ export function EventoAsignadoCard({
   onPedirApoyo,
   onRetirarApoyo,
   onAtender,
+  onRegistrarServicioGrua,
+  apoyo,
 }: EventoAsignadoCardProps) {
   const [cerrarVisible, setCerrarVisible] = useState(false);
+  const [remolqueVisible, setRemolqueVisible] = useState(false);
   const [ocupado, setOcupado] = useState(false);
   const esPrincipal = evento.rol === ROL_PRINCIPAL;
   const pendiente = evento.estado === EstadoEventoValue.Pendiente;
@@ -117,6 +131,7 @@ export function EventoAsignadoCard({
       <View style={styles.header}>
         <View style={styles.headerText}>
           <Text style={styles.numero}>Asignado · No. {evento.id}</Text>
+          <PrioridadBadge prioridad={evento.prioridad} />
           <View style={styles.wrap}>
             {evento.categorias.map((c) => (
               <CategoriaBadge key={c} categoria={c} />
@@ -138,7 +153,7 @@ export function EventoAsignadoCard({
         {!!evento.comentario && <Text style={styles.comentario}>{evento.comentario}</Text>}
         <Text style={styles.fecha}>Reportado {formatFecha(evento.fechaHoraReporte)}</Text>
         {!!atiende && <Text style={styles.fecha}>Atiende: {describirAgente(atiende)}</Text>}
-        {esPrincipal && pendientes.length > 0 && (
+        {esPrincipal && !apoyo && pendientes.length > 0 && (
           <Text style={styles.apoyo}>Esperando que se designe: {pendientes.join(' y ')}.</Text>
         )}
         {!esPrincipal && (
@@ -152,13 +167,15 @@ export function EventoAsignadoCard({
               : esGrua
                 ? apoyoSinLlegar
                   ? 'El call center designó su grúa para este evento. Diríjase al lugar y marque «Llegué»; al terminar, finalice el apoyo.'
-                  : 'Al terminar el remolque o la asistencia, finalice el apoyo para quedar disponible.'
+                  : 'Registre cada vehículo que remolque (placa y destino) y, al terminar, finalice el apoyo para quedar disponible.'
               : evento.rol === ROL_APOYO_SOLICITADO
                 ? 'El centro pidió a su unidad que apoye este evento. Marque «Llegué» al estar en el lugar; la unidad principal lo registra y lo cierra.'
                 : 'Su unidad apoya este evento. La unidad principal lo registra y lo cierra.'}
           </Text>
         )}
       </View>
+
+      {!!apoyo && !pendiente && <PanelApoyo evento={evento} {...apoyo} />}
 
       {!!agentes && esPrincipal && (
         <View style={styles.agentes}>
@@ -199,6 +216,16 @@ export function EventoAsignadoCard({
             onPress={onAtender}
           />
         )}
+        {!!onRegistrarServicioGrua && esGrua && !esPrincipal && !apoyoSinLlegar && (
+          <Button
+            label="Registrar remolque"
+            icon="grua"
+            variant="outline"
+            style={styles.principal}
+            disabled={ocupado}
+            onPress={() => setRemolqueVisible(true)}
+          />
+        )}
         {!!onRetirarApoyo && !esPrincipal && !onAtender && (!apoyoSinLlegar || completado) && (
           <Button label="Finalizar apoyo" icon="check" style={styles.principal} loading={ocupado} onPress={retirar} />
         )}
@@ -212,6 +239,15 @@ export function EventoAsignadoCard({
           )}
         </View>
       </View>
+
+      {!!onRegistrarServicioGrua && (
+        <ServicioGruaSheet
+          visible={remolqueVisible}
+          eventoId={evento.id}
+          onClose={() => setRemolqueVisible(false)}
+          onConfirm={onRegistrarServicioGrua}
+        />
+      )}
 
       <CompletarEventoSheet
         visible={cerrarVisible}

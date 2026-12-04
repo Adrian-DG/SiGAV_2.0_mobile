@@ -1,6 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-const DATABASE_VERSION = 10;
+const DATABASE_VERSION = 11;
 
 /**
  * Runs once per install (guarded by PRAGMA user_version), passed as SQLiteProvider's onInit.
@@ -31,6 +31,8 @@ const DATABASE_VERSION = 10;
  * Desde la v7 cada persona guarda su edad (DatosPersona.Edad).
  *
  * Desde la v10 hay catálogo de hospitales y una cola de atenciones prehospitalarias (ambulancias).
+ *
+ * Desde la v11 los cambios a un evento que la central ya tiene se le envían solos (cambios_pendientes).
  */
 export async function migrateDbIfNeeded(db: SQLiteDatabase): Promise<void> {
   const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
@@ -307,6 +309,12 @@ export async function migrateDbIfNeeded(db: SQLiteDatabase): Promise<void> {
       -- La versión guardada no traía hospitales: se altera para que la API mande el paquete completo.
       UPDATE catalogos_meta SET valor = valor || '-v10' WHERE clave = 'version';
     `);
+  }
+
+  if (currentVersion < 11) {
+    // v11: cambios_pendientes = 1 cuando se editó un evento que la central ya tiene (publicado con el reporte
+    // rápido o asignado) y esos cambios aún no le llegan; se envían solos (PUT sin cierre) al haber señal.
+    await agregarColumnasFaltantes(db, 'eventos', { cambios_pendientes: 'INTEGER NOT NULL DEFAULT 0' });
   }
 
   await db.execAsync(`PRAGMA user_version = ${DATABASE_VERSION}`);

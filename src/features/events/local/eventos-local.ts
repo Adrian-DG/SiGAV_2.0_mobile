@@ -230,7 +230,9 @@ export async function guardarEventoLocal(
            agente_atiende_id = ?,
            fecha_hora_reporte_utc = CASE WHEN server_id IS NULL THEN ? ELSE fecha_hora_reporte_utc END,
            fecha_hora_llegada_utc = CASE WHEN server_id IS NULL THEN ? ELSE fecha_hora_llegada_utc END,
-           sync_error = NULL, updated_at = ?
+           sync_error = NULL, updated_at = ?,
+           -- La central ya lo tiene: el cambio se le envía solo (publicarCambios)
+           cambios_pendientes = CASE WHEN server_id IS NOT NULL THEN 1 ELSE cambios_pendientes END
          WHERE id = ? AND synced = 0`,
         request.latitud,
         request.longitud,
@@ -432,6 +434,40 @@ async function borrarEventos(db: LocalDb, ids: number[]): Promise<string[]> {
     await db.runAsync(`DELETE FROM eventos WHERE id IN (${marcadores}) AND synced = 0`, ...ids);
   });
   return fotos.map((f) => f.foto_uri);
+}
+
+/**
+ * Eventos de la sesión que la central ya tiene, aún abiertos aquí, con cambios que no le han llegado (se
+ * editaron sin señal o el envío falló). Devuelve su localId y la versión (updated_at) que se envía.
+ */
+export async function eventosConCambiosPendientes(db: LocalDb, sesion: SesionEvento): Promise<{ localId: number; version: string }[]> {
+  const filas = await db.getAllAsync<{ id: number; updated_at: string | null }>(
+    `SELECT id, updated_at FROM eventos
+     WHERE agente_id = ? AND unidad_id = ? AND server_id IS NOT NULL AND synced = 0 AND cambios_pendientes = 1
+       AND estado <> ${EstadoEventoValue.Completado}
+     ORDER BY updated_at`,
+    sesion.agenteId,
+    sesion.unidadId,
+  );
+  return filas.map((f) => ({ localId: f.id, version: f.updated_at ?? '' }));
+}
+
+/** Versión actual (updated_at) del evento, para saber si se editó mientras se enviaba. */
+export async function versionEvento(db: LocalDb, localId: number): Promise<string> {
+  const fila = await db.getFirstAsync<{ updated_at: string | null }>('SELECT updated_at FROM eventos WHERE id = ?', localId);
+  return fila?.updated_at ?? '';
+}
+
+/**
+ * La central recibió los cambios de esa versión. Si el agente volvió a editar mientras se enviaban, la marca
+ * se conserva y se envía la versión nueva en el próximo intento.
+ */
+export async function marcarCambiosPublicados(db: LocalDb, localId: number, version: string) {
+  await db.runAsync(
+    "UPDATE eventos SET cambios_pendientes = 0, sync_error = NULL WHERE id = ? AND COALESCE(updated_at, '') = ?",
+    localId,
+    version,
+  );
 }
 
 /** Días que un evento enviado se sigue viendo en "Enviados" antes de borrarse del teléfono. */

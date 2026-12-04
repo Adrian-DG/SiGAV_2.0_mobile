@@ -356,14 +356,14 @@ export function ReporteAccidente() {
             {!!errores.tipos && <Text style={styles.error}>{errores.tipos}</Text>}
           </Card>
 
-          {/* 3. Cuántas personas */}
+          {/* 3. Cuántos heridos */}
           <Card style={styles.card}>
-            <Paso numero={3} titulo="Personas involucradas" />
-            <Text style={styles.muted}>Aproximado. Sirve para preparar la ambulancia.</Text>
+            <Paso numero={3} titulo="Personas heridas" />
+            <Text style={styles.muted}>Cada una se agrega como paciente sin identificar: sus datos los completa después (usted o la ambulancia).</Text>
             <View style={styles.contador}>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Una persona menos"
+                accessibilityLabel="Un herido menos"
                 disabled={reporte.personas === 0}
                 onPress={() => cambiarPersonas(-1)}
                 style={({ pressed }) => [styles.contadorBoton, reporte.personas === 0 && styles.deshabilitado, pressed && styles.pressed]}>
@@ -371,11 +371,11 @@ export function ReporteAccidente() {
               </Pressable>
               <View style={styles.contadorValor} accessibilityLiveRegion="polite">
                 <Text style={styles.contadorNumero}>{reporte.personas}</Text>
-                <Text style={styles.muted}>{reporte.personas === 0 ? 'sin determinar' : reporte.personas === 1 ? 'persona' : 'personas'}</Text>
+                <Text style={styles.muted}>{reporte.personas === 0 ? 'ninguna indicada' : reporte.personas === 1 ? 'herida' : 'heridas'}</Text>
               </View>
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel="Una persona más"
+                accessibilityLabel="Un herido más"
                 disabled={reporte.personas >= MAX_PERSONAS_REPORTE}
                 onPress={() => cambiarPersonas(1)}
                 style={({ pressed }) => [styles.contadorBoton, pressed && styles.pressed]}>

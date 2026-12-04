@@ -26,7 +26,13 @@ import { EventCard } from '@/features/events/components/event-card';
 import { TipoRegistroSheet } from '@/features/events/components/tipo-registro-sheet';
 import { PendientesOtrasSesiones } from '@/features/events/components/pendientes-otras-sesiones';
 import { UnitSummaryCard } from '@/features/events/components/unit-summary-card';
-import { cerradoYaNoSeEnvia, describirError, enviarEventoLocal } from '@/features/events/local/enviar-evento';
+import {
+  cerradoYaNoSeEnvia,
+  describirError,
+  entregarEvento,
+  enviarEventoLocal,
+  publicarCambiosPendientes,
+} from '@/features/events/local/enviar-evento';
 import {
   asignadosEnDispositivo,
   cerrarEventoLocal,
@@ -51,7 +57,17 @@ import {
   type TipoApoyo,
 } from '@/features/events/types';
 import { ApiError, NETWORK_ERROR_STATUS } from '@/lib/api-client';
-import { cambiarAgenteEvento, confirmarLlegadaApoyo, getEventosAsignados, iniciarEvento, type EventoAsignado } from '@/features/events/asignados/api';
+import {
+  cambiarAgenteEvento,
+  confirmarLlegadaApoyo,
+  getEventosAsignados,
+  iniciarEvento,
+  marcarEnEsperaApoyo,
+  reanudarAtencion,
+  registrarServicioGrua,
+  traspasarEvento,
+  type EventoAsignado,
+} from '@/features/events/asignados/api';
 import { abrirAsignadoEnDispositivo } from '@/features/events/asignados/importar';
 import { EventoAsignadoCard } from '@/features/events/asignados/evento-asignado-card';
 import { useNotificaciones } from '@/features/notificaciones/notificaciones-context';
@@ -300,7 +316,10 @@ export default function HomeScreen() {
   useEffect(() => {
     const recuperada = !conexionAnterior.current && isConnected;
     conexionAnterior.current = isConnected;
-    if (recuperada) void enviarAtencionesGuardadas();
+    if (recuperada) {
+      void enviarAtencionesGuardadas();
+      void enviarCambiosGuardados();
+    }
     if (!recuperada || porEnviarAhora === 0) return;
     void enviarPorEnviar().then((resultado) => {
       if (!resultado || resultado.total === 0) return;
@@ -330,6 +349,7 @@ export default function HomeScreen() {
       const red = await NetInfo.fetch();
       if (red.isConnected === false || red.isInternetReachable === false) return;
       await enviarAtencionesGuardadas();
+      await enviarCambiosGuardados();
       const pendientes = await contarEventosLocales(db, sesion);
       if (pendientes.por_enviar === 0) return;
       const resultado = await enviarPorEnviar();
@@ -353,6 +373,17 @@ export default function HomeScreen() {
       suscripcion.remove();
     };
   }, [token, agenteId, unidadId]);
+
+  /** Cambios a eventos que la central ya tiene, guardados sin señal (o que la API rechazó por un momento). */
+  async function enviarCambiosGuardados() {
+    if (!token || !sesion) return;
+    try {
+      const enviados = await publicarCambiosPendientes(db, token, sesion);
+      if (enviados > 0) toast.mostrar({ mensaje: enviados === 1 ? 'Se enviaron a la central los cambios de 1 evento' : `Se enviaron a la central los cambios de  eventos`, icono: 'exito' });
+    } catch {
+      // Siguen marcados: se reintentan en el próximo ciclo
+    }
+  }
 
   /** Atenciones prehospitalarias que quedaron en cola (sin señal o con la API caída). */
   async function enviarAtencionesGuardadas() {
@@ -405,6 +436,25 @@ export default function HomeScreen() {
     } finally {
       refetchAll();
     }
+  }
+
+  /**
+   * Unidad principal con apoyo en camino o en el lugar: esperarlo, reanudar o entregar el evento a la
+   * ambulancia. Uno que está en el teléfono se entrega con lo registrado (datos y fotos) y queda enviado.
+   */
+  function accionesApoyo(eventoId: number, localId: number | null) {
+    if (!token || !sesion) return undefined;
+    return {
+      onEsperar: () => operarAsignado(() => marcarEnEsperaApoyo(token, eventoId), 'No se pudo marcar la espera'),
+      onReanudar: () => operarAsignado(() => reanudarAtencion(token, eventoId), 'No se pudo reanudar la atención'),
+      onEntregar: async (apoyo: { unidadId: number; ficha: string }) => {
+        await operarAsignado(
+          () => (localId != null ? entregarEvento(db, token, sesion, localId, apoyo.unidadId) : traspasarEvento(token, eventoId, apoyo.unidadId)),
+          'No se pudo entregar el evento',
+        );
+        toast.mostrar({ mensaje: `Evento No. ${eventoId} entregado a ${apoyo.ficha}`, icono: 'exito' });
+      },
+    };
   }
 
   // ------------------------------------------------------------------ Cerrar sesión
@@ -660,6 +710,11 @@ export default function HomeScreen() {
                     }
                     onAtender={esAmbulancia ? () => abrirAtencion(evento.id) : undefined}
                     onRetirarApoyo={() => operarAsignado(() => retirarApoyo(token, evento.id), 'No se pudo finalizar el apoyo')}
+                    apoyo={accionesApoyo(evento.id, null)}
+                    onRegistrarServicioGrua={async (servicio) => {
+                      await registrarServicioGrua(token, evento.id, servicio);
+                      toast.mostrar({ mensaje: 'Remolque registrado', icono: 'exito' });
+                    }}
                   />
                 ))}
               </View>
@@ -695,6 +750,8 @@ export default function HomeScreen() {
             onEnviar={() => enviar(item)}
             onDescartar={item.serverId == null ? () => descartar(item) : undefined}
             onPedirApoyo={() => setPedidoApoyo({ serverId: item.serverId, localId: item.localId })}
+            servidor={item.serverId != null ? asignados?.find((a) => a.id === item.serverId) : null}
+            apoyo={item.serverId != null ? accionesApoyo(item.serverId, item.localId) : undefined}
           />
         )}
         ItemSeparatorComponent={() => <View style={styles.separator} />}

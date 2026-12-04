@@ -108,6 +108,8 @@ export type AtencionPacienteRequest = {
   telefono: string | null;
   nacionalidadId: number | null;
   edad: number | null;
+  /** Persona del evento a la que se registra la atención (p. ej. un herido sin identificar del reporte rápido). */
+  ciudadanoId?: number | null;
 };
 
 export type RegistrarAtencionesResult = { eventoId: number; ciudadanoIds: number[] };

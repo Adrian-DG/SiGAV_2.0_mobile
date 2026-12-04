@@ -18,6 +18,20 @@ export const TipoApoyoValue = {
 } as const;
 export type TipoApoyo = (typeof TipoApoyoValue)[keyof typeof TipoApoyoValue];
 
+/** Domain/Enums/PrioridadEventoEnum.cs: la calcula el servidor (heridos o ambulancia = crítica; accidente = alta) y la central puede cambiarla. */
+export const PrioridadValue = {
+  Normal: 1,
+  Alta: 2,
+  Critica: 3,
+} as const;
+export type Prioridad = (typeof PrioridadValue)[keyof typeof PrioridadValue];
+
+export const PRIORIDAD_LABELS: Record<Prioridad, string> = {
+  [PrioridadValue.Normal]: 'Normal',
+  [PrioridadValue.Alta]: 'Alta',
+  [PrioridadValue.Critica]: 'Crítica',
+};
+
 export const TIPO_APOYO_LABELS: Record<TipoApoyo, string> = {
   [TipoApoyoValue.Ambulancia]: 'ambulancia',
   [TipoApoyoValue.Grua]: 'grúa',

@@ -4,10 +4,13 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { CategoriaBadge } from '@/components/ui/categoria-badge';
+import { PrioridadBadge } from '@/components/ui/prioridad-badge';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { Tag } from '@/components/ui/tag';
 import { Palette } from '@/constants/colors';
+import type { ApoyoEnEvento, EventoAsignado } from '@/features/events/asignados/api';
 import { CompletarEventoSheet } from '@/features/events/components/completar-evento-sheet';
+import { PanelApoyo } from '@/features/events/components/panel-apoyo';
 import type { EventoLocalListItem } from '@/features/events/local/eventos-local';
 
 function formatFecha(iso: string): string {
@@ -38,6 +41,16 @@ type EventCardProps = {
   onEnviar: () => Promise<void>;
   /** Borra el evento del dispositivo (pide confirmación). Solo los propios: un asignado lo anula el centro. */
   onDescartar?: () => void;
+  /** Pide apoyo: ambulancia o grúa (solo en curso; requiere conexión). */
+  onPedirApoyo?: () => void;
+  /** El evento como lo tiene la central, si ya lo tiene: su estado, prioridad y apoyos. */
+  servidor?: EventoAsignado | null;
+  /** Esperar el apoyo, reanudar o entregar el evento a la ambulancia (requiere que la central lo tenga). */
+  apoyo?: {
+    onEsperar: () => Promise<void>;
+    onReanudar: () => Promise<void>;
+    onEntregar: (apoyo: ApoyoEnEvento) => Promise<void>;
+  };
 };
 
 /**
@@ -46,7 +59,19 @@ type EventCardProps = {
  *  - por enviar: Editar · Enviar (y cambiar el tipo de cierre)
  *  - enviado:    solo lectura
  */
-export function EventCard({ item, agenteAtiende, onEditar, onCerrar, onEnviar, onDescartar }: EventCardProps) {
+export function EventCard({
+  item,
+  agenteAtiende,
+  onEditar,
+  onCerrar,
+  onEnviar,
+  onDescartar,
+  onPedirApoyo,
+  servidor,
+  apoyo,
+}: EventCardProps) {
+  // En curso, lo que cuenta es el estado en la central (p. ej. esperando apoyo); cerrado aquí, el local
+  const enCentro = item.estatus === 'en_curso' ? servidor : null;
   const [expanded, setExpanded] = useState(false);
   const [cerrarVisible, setCerrarVisible] = useState(false);
   const [enviando, setEnviando] = useState(false);
@@ -71,7 +96,8 @@ export function EventCard({ item, agenteAtiende, onEditar, onCerrar, onEnviar, o
         style={styles.header}>
         <View style={styles.headerText}>
           {item.serverId != null && item.estatus !== 'enviado' && (
-            <Text style={styles.asignado}>Asignado por el centro · No. {item.serverId}</Text>
+            // Asignado por el centro, o propio que ya se publicó al pedir una ambulancia
+            <Text style={styles.asignado}>En el centro · No. {item.serverId}</Text>
           )}
           <View style={styles.categorias}>
             {item.categorias.map((categoria) => (
@@ -85,10 +111,11 @@ export function EventCard({ item, agenteAtiende, onEditar, onCerrar, onEnviar, o
               <Text style={styles.tipos}>Evento</Text>
             )}
           </View>
+          <PrioridadBadge prioridad={enCentro?.prioridad} />
           <Text style={styles.fecha}>{formatFecha(item.fechaHoraReporte)}</Text>
         </View>
         <View style={styles.badges}>
-          <StatusBadge estado={item.estado} />
+          <StatusBadge estado={enCentro?.estado ?? item.estado} />
           {item.estatus === 'por_enviar' && <Text style={styles.porEnviar}>Por enviar</Text>}
           {item.estatus === 'enviado' && <Text style={styles.enviado}>✓ No. {item.serverId}</Text>}
         </View>
@@ -133,6 +160,12 @@ export function EventCard({ item, agenteAtiende, onEditar, onCerrar, onEnviar, o
           )}
         </View>
       )}
+      {!!enCentro && !!apoyo && <PanelApoyo evento={enCentro} {...apoyo} />}
+      {item.estatus === 'en_curso' && !!onPedirApoyo && (
+        <View style={styles.ambulancia}>
+          <Button label="Pedir apoyo" icon="agregar" variant="outline" onPress={onPedirApoyo} disabled={enviando} />
+        </View>
+      )}
 
       <CompletarEventoSheet
         visible={cerrarVisible}
@@ -159,6 +192,10 @@ const styles = StyleSheet.create({
   headerText: {
     flex: 1,
     gap: 6,
+  },
+  ambulancia: {
+    paddingHorizontal: 14,
+    paddingBottom: 14,
   },
   badges: {
     alignItems: 'flex-end',

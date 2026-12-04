@@ -9,7 +9,16 @@ import { mostrarAlerta, prepararAlertas } from './alertas';
 
 /** Mirrors Application/Contracts/Notificaciones/INotificadorUnidades.cs NotificacionUnidad. */
 export type NotificacionUnidad = {
-  tipo: 'general' | 'evento-asignado' | 'evento-anulado';
+  tipo:
+    | 'general'
+    | 'evento-asignado'
+    | 'apoyo-solicitado'
+    | 'apoyo-designado'
+    | 'evento-anulado'
+    /** A la unidad que deja el evento (la central o la entrega lo pasó a otra); su copia local se retira al refrescar. */
+    | 'evento-reasignado'
+    /** La central cambió la prioridad: se refrescan los eventos para mostrarla. */
+    | 'prioridad-cambiada';
   titulo: string;
   mensaje: string;
   fechaUtc: string;

@@ -17,7 +17,7 @@ export default function NewEventScreen() {
 
   return (
     <EventoFormulario
-      titulo="Registrar evento"
+      titulo="Registrar asistencia"
       inicial={inicial}
       capturarUbicacion
       llegadaEditable

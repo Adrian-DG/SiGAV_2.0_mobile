@@ -5,14 +5,17 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { CategoriaBadge } from '@/components/ui/categoria-badge';
 import { Chip } from '@/components/ui/chip';
+import { PrioridadBadge } from '@/components/ui/prioridad-badge';
 import { StatusBadge } from '@/components/ui/status-badge';
 import { Tag } from '@/components/ui/tag';
 import { Palette } from '@/constants/colors';
 import { CompletarEventoSheet } from '@/features/events/components/completar-evento-sheet';
-import { EstadoEventoValue } from '@/features/events/types';
+import { PanelApoyo } from '@/features/events/components/panel-apoyo';
+import { EstadoEventoValue, TIPO_APOYO_LABELS, TipoApoyoValue } from '@/features/events/types';
 import { describirAgente, type AgenteUnidad } from '@/lib/jwt';
 
-import type { EventoAsignado } from './api';
+import type { ApoyoEnEvento, EventoAsignado, ServicioGruaRequest } from './api';
+import { ServicioGruaSheet } from './servicio-grua-sheet';
 
 const ROL_PRINCIPAL = 1;
 const ROL_APOYO_SOLICITADO = 3;
@@ -34,14 +37,28 @@ type EventoAsignadoCardProps = {
   onEditar: () => Promise<void>;
   /** Unidad de apoyo solicitada: avisa que llegó al lugar. */
   onConfirmarLlegadaApoyo: () => Promise<void>;
+  /** Unidad principal: pide apoyo, ambulancia o grúa (sin indicar, no se ofrece). */
+  onPedirApoyo?: () => void;
+  /** Unidad de apoyo que no registra atención (p. ej. la grúa): termina su parte y queda libre. */
+  onRetirarApoyo?: () => Promise<void>;
+  /** Ambulancia (unidad prehospitalaria): abre la atención de los pacientes (sin indicar, no se ofrece). */
+  onAtender?: () => void;
+  /** Grúa: registra el remolque (placa o vehículo y destino) antes de finalizar el apoyo. */
+  onRegistrarServicioGrua?: (servicio: ServicioGruaRequest) => Promise<void>;
+  /** Unidad principal: espera el apoyo, reanuda o entrega el evento a la ambulancia (sin indicar, no se ofrece). */
+  apoyo?: {
+    onEsperar: () => Promise<void>;
+    onReanudar: () => Promise<void>;
+    onEntregar: (apoyo: ApoyoEnEvento) => Promise<void>;
+  };
 };
 
 /**
  * Evento que el call center asignó a la unidad. Llega pendiente: "Llegué" lo pasa a en curso;
  * "Cerrar sin datos" (en «Más opciones») lo completa en el servidor sin pasar por el dispositivo. "Completar" lo trae al
  * dispositivo para completarlo: desde ahí se lista con los eventos propios y se cierra y envía como
- * ellos. Solo la unidad principal cambia su estado o lo edita; una de apoyo solicitada solo avisa
- * que llegó.
+ * ellos. Solo la unidad principal cambia su estado, lo edita o pide apoyo (ambulancia o grúa); una de
+ * apoyo solicitada avisa que llegó y, si no es ambulancia (p. ej. la grúa), finaliza su apoyo al terminar.
  */
 export function EventoAsignadoCard({
   evento,
@@ -51,12 +68,31 @@ export function EventoAsignadoCard({
   onCambiarAgente,
   onEditar,
   onConfirmarLlegadaApoyo,
+  onPedirApoyo,
+  onRetirarApoyo,
+  onAtender,
+  onRegistrarServicioGrua,
+  apoyo,
 }: EventoAsignadoCardProps) {
   const [cerrarVisible, setCerrarVisible] = useState(false);
+  const [remolqueVisible, setRemolqueVisible] = useState(false);
   const [ocupado, setOcupado] = useState(false);
   const esPrincipal = evento.rol === ROL_PRINCIPAL;
   const pendiente = evento.estado === EstadoEventoValue.Pendiente;
+  const completado = evento.estado === EstadoEventoValue.Completado;
+  const apoyoSinLlegar = evento.rol === ROL_APOYO_SOLICITADO && !evento.fechaHoraLlegadaApoyo;
   const atiende = agentes?.find((a) => a.agenteId === evento.agenteId);
+  const esGrua = evento.tipoApoyo === TipoApoyoValue.Grua;
+  const pendientes = (evento.apoyosPendientes ?? []).map((t) => TIPO_APOYO_LABELS[t]);
+
+  /** Finalizar se confirma: la unidad deja de ver el evento y queda libre para otro. */
+  function retirar() {
+    if (!onRetirarApoyo || ocupado) return;
+    Alert.alert(`¿Finalizar el apoyo?`, `Su unidad deja el evento No. ${evento.id} y queda disponible para otro.`, [
+      { text: 'Cancelar', style: 'cancel' },
+      { text: 'Finalizar', onPress: () => void ejecutar(onRetirarApoyo) },
+    ]);
+  }
 
   async function ejecutar(accion: () => Promise<void>) {
     setOcupado(true);
@@ -95,6 +131,7 @@ export function EventoAsignadoCard({
       <View style={styles.header}>
         <View style={styles.headerText}>
           <Text style={styles.numero}>Asignado · No. {evento.id}</Text>
+          <PrioridadBadge prioridad={evento.prioridad} />
           <View style={styles.wrap}>
             {evento.categorias.map((c) => (
               <CategoriaBadge key={c} categoria={c} />
@@ -116,14 +153,29 @@ export function EventoAsignadoCard({
         {!!evento.comentario && <Text style={styles.comentario}>{evento.comentario}</Text>}
         <Text style={styles.fecha}>Reportado {formatFecha(evento.fechaHoraReporte)}</Text>
         {!!atiende && <Text style={styles.fecha}>Atiende: {describirAgente(atiende)}</Text>}
+        {esPrincipal && !apoyo && pendientes.length > 0 && (
+          <Text style={styles.apoyo}>Esperando que se designe: {pendientes.join(' y ')}.</Text>
+        )}
         {!esPrincipal && (
           <Text style={styles.apoyo}>
-            {evento.rol === ROL_APOYO_SOLICITADO
-              ? 'El centro pidió a su unidad que apoye este evento. Marque «Llegué» al estar en el lugar; la unidad principal lo registra y lo cierra.'
-              : 'Su unidad apoya este evento. La unidad principal lo registra y lo cierra.'}
+            {onAtender
+              ? apoyoSinLlegar
+                ? 'La central designó su ambulancia para este evento. Diríjase al lugar y marque «Llegué»; luego registre la atención de los pacientes.'
+                : completado
+                  ? 'La unidad principal ya cerró el evento. Registre la atención de sus pacientes y finalice su participación.'
+                  : 'Registre la atención de los pacientes y, al terminar, finalice su participación.'
+              : esGrua
+                ? apoyoSinLlegar
+                  ? 'El call center designó su grúa para este evento. Diríjase al lugar y marque «Llegué»; al terminar, finalice el apoyo.'
+                  : 'Registre cada vehículo que remolque (placa y destino) y, al terminar, finalice el apoyo para quedar disponible.'
+              : evento.rol === ROL_APOYO_SOLICITADO
+                ? 'El centro pidió a su unidad que apoye este evento. Marque «Llegué» al estar en el lugar; la unidad principal lo registra y lo cierra.'
+                : 'Su unidad apoya este evento. La unidad principal lo registra y lo cierra.'}
           </Text>
         )}
       </View>
+
+      {!!apoyo && !pendiente && <PanelApoyo evento={evento} {...apoyo} />}
 
       {!!agentes && esPrincipal && (
         <View style={styles.agentes}>
@@ -152,8 +204,33 @@ export function EventoAsignadoCard({
             onPress={() => void ejecutar(onEditar)}
           />
         )}
-        {evento.rol === ROL_APOYO_SOLICITADO && (
+        {apoyoSinLlegar && !completado && (
           <Button label="Llegué" style={styles.principal} loading={ocupado} onPress={() => void ejecutar(onConfirmarLlegadaApoyo)} />
+        )}
+        {!!onAtender && !esPrincipal && (
+          <Button
+            label="Atención prehospitalaria"
+            icon="signosVitales"
+            variant={apoyoSinLlegar && !completado ? 'outline' : 'primary'}
+            style={styles.principal}
+            onPress={onAtender}
+          />
+        )}
+        {!!onRegistrarServicioGrua && esGrua && !esPrincipal && !apoyoSinLlegar && (
+          <Button
+            label="Registrar remolque"
+            icon="grua"
+            variant="outline"
+            style={styles.principal}
+            disabled={ocupado}
+            onPress={() => setRemolqueVisible(true)}
+          />
+        )}
+        {!!onRetirarApoyo && !esPrincipal && !onAtender && (!apoyoSinLlegar || completado) && (
+          <Button label="Finalizar apoyo" icon="check" style={styles.principal} loading={ocupado} onPress={retirar} />
+        )}
+        {!!onPedirApoyo && esPrincipal && (
+          <Button label="Pedir apoyo" icon="agregar" variant="outline" disabled={ocupado} onPress={onPedirApoyo} />
         )}
         <View style={styles.secundarias}>
           <Button label="Cómo llegar" icon="ubicacion" variant="ghost" style={styles.actionButton} onPress={comoLlegar} />
@@ -162,6 +239,15 @@ export function EventoAsignadoCard({
           )}
         </View>
       </View>
+
+      {!!onRegistrarServicioGrua && (
+        <ServicioGruaSheet
+          visible={remolqueVisible}
+          eventoId={evento.id}
+          onClose={() => setRemolqueVisible(false)}
+          onConfirm={onRegistrarServicioGrua}
+        />
+      )}
 
       <CompletarEventoSheet
         visible={cerrarVisible}

@@ -16,11 +16,23 @@ import { Palette } from '@/constants/colors';
 import { useSession } from '@/contexts/auth-context';
 import { AvisoVencimiento } from '@/features/auth/aviso-vencimiento';
 import { completarEvento, getDenominacionActual, getEstadisticasEventosHoy } from '@/features/events/api';
-import { agentesDeLaUnidad, describirAgente } from '@/lib/jwt';
+import { agentesDeLaUnidad, describirAgente, esPrehospitalaria } from '@/lib/jwt';
+import { retirarApoyo, solicitarApoyo } from '@/features/prehospitalaria/api';
+import { SolicitarApoyoSheet } from '@/features/prehospitalaria/components/solicitar-apoyo-sheet';
+import { purgarAtencionesEnviadas } from '@/features/prehospitalaria/local/atenciones-local';
+import { enviarAtencionesPendientes } from '@/features/prehospitalaria/local/enviar-atenciones';
+import { publicarEventoEnCurso } from '@/features/prehospitalaria/local/publicar-evento';
 import { EventCard } from '@/features/events/components/event-card';
+import { TipoRegistroSheet } from '@/features/events/components/tipo-registro-sheet';
 import { PendientesOtrasSesiones } from '@/features/events/components/pendientes-otras-sesiones';
 import { UnitSummaryCard } from '@/features/events/components/unit-summary-card';
-import { cerradoYaNoSeEnvia, describirError, enviarEventoLocal } from '@/features/events/local/enviar-evento';
+import {
+  cerradoYaNoSeEnvia,
+  describirError,
+  entregarEvento,
+  enviarEventoLocal,
+  publicarCambiosPendientes,
+} from '@/features/events/local/enviar-evento';
 import {
   asignadosEnDispositivo,
   cerrarEventoLocal,
@@ -36,9 +48,26 @@ import {
 import { tomarPestanaInicio } from '@/features/events/local/pestana-inicio';
 import { Icon } from '@/components/ui/icon';
 import { useSesionEvento } from '@/features/events/local/use-sesion-evento';
-import { EstadoEventoValue, type DenominacionActual, type ResumenEventos } from '@/features/events/types';
+import {
+  EstadoEventoValue,
+  TIPO_APOYO_LABELS,
+  TipoApoyoValue,
+  type DenominacionActual,
+  type ResumenEventos,
+  type TipoApoyo,
+} from '@/features/events/types';
 import { ApiError, NETWORK_ERROR_STATUS } from '@/lib/api-client';
-import { cambiarAgenteEvento, confirmarLlegadaApoyo, getEventosAsignados, iniciarEvento, type EventoAsignado } from '@/features/events/asignados/api';
+import {
+  cambiarAgenteEvento,
+  confirmarLlegadaApoyo,
+  getEventosAsignados,
+  iniciarEvento,
+  marcarEnEsperaApoyo,
+  reanudarAtencion,
+  registrarServicioGrua,
+  traspasarEvento,
+  type EventoAsignado,
+} from '@/features/events/asignados/api';
 import { abrirAsignadoEnDispositivo } from '@/features/events/asignados/importar';
 import { EventoAsignadoCard } from '@/features/events/asignados/evento-asignado-card';
 import { useNotificaciones } from '@/features/notificaciones/notificaciones-context';
@@ -89,8 +118,14 @@ export default function HomeScreen() {
   // "Reintentar" button re-fetch without exposing the fetchers themselves outside the effects.
   const [refreshNonce, setRefreshNonce] = useState(0);
   const [enviandoTodos, setEnviandoTodos] = useState(false);
+  // Evento para el que se pide ambulancia: asignado (ya en el centro) o propio del dispositivo
+  const [pedidoApoyo, setPedidoApoyo] = useState<{ serverId: number | null; localId: number | null } | null>(null);
+  // Nuevo evento: primero se elige accidente (reporte rápido) o asistencia (formulario completo)
+  const [eligiendoTipo, setEligiendoTipo] = useState(false);
 
   const token = session?.token;
+  // Ambulancia: en los eventos donde la designaron registra la atención de los pacientes
+  const esAmbulancia = !!session && esPrehospitalaria(session.agente);
   const unidadId = session?.agente.unidadId;
 
   const agenteId = sesion?.agenteId;
@@ -217,6 +252,7 @@ export default function HomeScreen() {
       .catch(() => {
         // Se intentará en la próxima apertura
       });
+    purgarAtencionesEnviadas(db, new Date()).catch(() => {});
   }, [db]);
 
   // ------------------------------------------------------------------ Envío de los por enviar
@@ -280,6 +316,10 @@ export default function HomeScreen() {
   useEffect(() => {
     const recuperada = !conexionAnterior.current && isConnected;
     conexionAnterior.current = isConnected;
+    if (recuperada) {
+      void enviarAtencionesGuardadas();
+      void enviarCambiosGuardados();
+    }
     if (!recuperada || porEnviarAhora === 0) return;
     void enviarPorEnviar().then((resultado) => {
       if (!resultado || resultado.total === 0) return;
@@ -308,6 +348,8 @@ export default function HomeScreen() {
       if (!sesion) return;
       const red = await NetInfo.fetch();
       if (red.isConnected === false || red.isInternetReachable === false) return;
+      await enviarAtencionesGuardadas();
+      await enviarCambiosGuardados();
       const pendientes = await contarEventosLocales(db, sesion);
       if (pendientes.por_enviar === 0) return;
       const resultado = await enviarPorEnviar();
@@ -332,6 +374,58 @@ export default function HomeScreen() {
     };
   }, [token, agenteId, unidadId]);
 
+  /** Cambios a eventos que la central ya tiene, guardados sin señal (o que la API rechazó por un momento). */
+  async function enviarCambiosGuardados() {
+    if (!token || !sesion) return;
+    try {
+      const enviados = await publicarCambiosPendientes(db, token, sesion);
+      if (enviados > 0) toast.mostrar({ mensaje: enviados === 1 ? 'Se enviaron a la central los cambios de 1 evento' : `Se enviaron a la central los cambios de  eventos`, icono: 'exito' });
+    } catch {
+      // Siguen marcados: se reintentan en el próximo ciclo
+    }
+  }
+
+  /** Atenciones prehospitalarias que quedaron en cola (sin señal o con la API caída). */
+  async function enviarAtencionesGuardadas() {
+    if (!token || !sesion) return;
+    try {
+      const enviadas = await enviarAtencionesPendientes(db, token, sesion);
+      if (enviadas === 0) return;
+      toast.mostrar({
+        mensaje: enviadas === 1 ? 'Se envió la atención prehospitalaria pendiente' : `Se enviaron ${enviadas} atenciones pendientes`,
+        icono: 'exito',
+      });
+      refetchAll();
+    } catch {
+      // Siguen en cola: se reintentan en el próximo ciclo
+    }
+  }
+
+  /**
+   * Pide apoyo (ambulancia o grúa). Un evento propio solo vive en el teléfono: se publica antes en
+   * el centro (en curso) para que se vea y se pueda designar la unidad de apoyo.
+   */
+  async function confirmarPedidoApoyo(datos: { tipo: TipoApoyo; cantidadPacientes: number | null; comentario: string | null }) {
+    if (!token || !sesion || !pedidoApoyo) return;
+    try {
+      const eventoId = pedidoApoyo.serverId ?? (await publicarEventoEnCurso(db, token, sesion, pedidoApoyo.localId!));
+      await solicitarApoyo(token, eventoId, datos);
+      const quien = datos.tipo === TipoApoyoValue.Grua ? 'El call center' : 'Prehospitalaria';
+      const nombre = TIPO_APOYO_LABELS[datos.tipo];
+      toast.mostrar({
+        mensaje: `${nombre.charAt(0).toUpperCase()}${nombre.slice(1)} pedida para el evento No. ${eventoId}. ${quien} le avisará cuál va.`,
+        icono: 'exito',
+      });
+    } catch (error) {
+      throw new Error(describirError(error));
+    } finally {
+      refetchAll();
+    }
+  }
+
+  const abrirAtencion = (eventoId: number) =>
+    router.push({ pathname: '/atencion/[eventoId]', params: { eventoId: String(eventoId) } });
+
   /** Acción sobre un evento asignado: si falla se avisa; siempre se refresca la lista. */
   async function operarAsignado(accion: () => Promise<unknown>, titulo: string) {
     try {
@@ -342,6 +436,25 @@ export default function HomeScreen() {
     } finally {
       refetchAll();
     }
+  }
+
+  /**
+   * Unidad principal con apoyo en camino o en el lugar: esperarlo, reanudar o entregar el evento a la
+   * ambulancia. Uno que está en el teléfono se entrega con lo registrado (datos y fotos) y queda enviado.
+   */
+  function accionesApoyo(eventoId: number, localId: number | null) {
+    if (!token || !sesion) return undefined;
+    return {
+      onEsperar: () => operarAsignado(() => marcarEnEsperaApoyo(token, eventoId), 'No se pudo marcar la espera'),
+      onReanudar: () => operarAsignado(() => reanudarAtencion(token, eventoId), 'No se pudo reanudar la atención'),
+      onEntregar: async (apoyo: { unidadId: number; ficha: string }) => {
+        await operarAsignado(
+          () => (localId != null ? entregarEvento(db, token, sesion, localId, apoyo.unidadId) : traspasarEvento(token, eventoId, apoyo.unidadId)),
+          'No se pudo entregar el evento',
+        );
+        toast.mostrar({ mensaje: `Evento No. ${eventoId} entregado a ${apoyo.ficha}`, icono: 'exito' });
+      },
+    };
   }
 
   // ------------------------------------------------------------------ Cerrar sesión
@@ -590,6 +703,18 @@ export default function HomeScreen() {
                     onConfirmarLlegadaApoyo={() =>
                       operarAsignado(() => confirmarLlegadaApoyo(token, evento.id), 'No se pudo registrar la llegada')
                     }
+                    onPedirApoyo={
+                      evento.estado !== EstadoEventoValue.Completado
+                        ? () => setPedidoApoyo({ serverId: evento.id, localId: null })
+                        : undefined
+                    }
+                    onAtender={esAmbulancia ? () => abrirAtencion(evento.id) : undefined}
+                    onRetirarApoyo={() => operarAsignado(() => retirarApoyo(token, evento.id), 'No se pudo finalizar el apoyo')}
+                    apoyo={accionesApoyo(evento.id, null)}
+                    onRegistrarServicioGrua={async (servicio) => {
+                      await registrarServicioGrua(token, evento.id, servicio);
+                      toast.mostrar({ mensaje: 'Remolque registrado', icono: 'exito' });
+                    }}
                   />
                 ))}
               </View>
@@ -624,6 +749,9 @@ export default function HomeScreen() {
             onCerrar={(tipoCierreId) => cerrar(item, tipoCierreId)}
             onEnviar={() => enviar(item)}
             onDescartar={item.serverId == null ? () => descartar(item) : undefined}
+            onPedirApoyo={() => setPedidoApoyo({ serverId: item.serverId, localId: item.localId })}
+            servidor={item.serverId != null ? asignados?.find((a) => a.id === item.serverId) : null}
+            apoyo={item.serverId != null ? accionesApoyo(item.serverId, item.localId) : undefined}
           />
         )}
         ItemSeparatorComponent={() => <View style={styles.separator} />}
@@ -641,7 +769,23 @@ export default function HomeScreen() {
         }
       />
 
-      <Fab icon="agregar" label="Nuevo evento" onPress={() => router.push('/events/new')} />
+      <Fab icon="agregar" label="Nuevo evento" onPress={() => setEligiendoTipo(true)} />
+
+      <TipoRegistroSheet
+        visible={eligiendoTipo}
+        onClose={() => setEligiendoTipo(false)}
+        onElegir={(tipo) => {
+          setEligiendoTipo(false);
+          router.push(tipo === 'accidente' ? '/events/accidente' : '/events/new');
+        }}
+      />
+
+      <SolicitarApoyoSheet
+        visible={!!pedidoApoyo}
+        eventoId={pedidoApoyo?.serverId ?? null}
+        onClose={() => setPedidoApoyo(null)}
+        onConfirm={confirmarPedidoApoyo}
+      />
     </SafeAreaView>
   );
 }

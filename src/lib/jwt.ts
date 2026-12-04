@@ -20,6 +20,11 @@ type JwtPayload = {
   componenteNombre?: string;
   componenteRango?: string;
   componenteInstitucion?: string;
+  /** AreaOperativaEnum del agente (6 = PreHospitalaria) y del componente. */
+  area?: string;
+  componenteArea?: string;
+  /** El agente puede usar todos los formularios (p. ej. supervisión). */
+  accesoTotal?: string | boolean;
 };
 
 function decodeBase64Url(segment: string): string {
@@ -72,6 +77,9 @@ export type SesionMovil = {
    * los dos lo atiende (uno puede quedarse en un evento mientras el otro va a otro).
    */
   componente: AgenteUnidad | null;
+  /** AreaOperativaEnum del agente de la sesión (0 si el token no lo trae: tokens anteriores). */
+  areaOperativa: number;
+  accesoTotal: boolean;
 };
 
 /** Un agente de la unidad: el de la sesión o su componente. */
@@ -81,6 +89,8 @@ export type AgenteUnidad = {
   nombre: string;
   rango: string;
   institucion: string;
+  /** AreaOperativaEnum (0 = desconocida). */
+  areaOperativa?: number;
 };
 
 const entero = (valor: string | undefined) => {
@@ -108,6 +118,7 @@ export function leerSesionMovil(token: string): SesionMovil | null {
         nombre: p.componenteNombre?.trim() ?? '',
         rango: p.componenteRango?.trim() ?? '',
         institucion: p.componenteInstitucion?.trim() ?? '',
+        areaOperativa: entero(p.componenteArea) ?? 0,
       }
     : null;
 
@@ -120,6 +131,8 @@ export function leerSesionMovil(token: string): SesionMovil | null {
     unidadId,
     ficha: p.ficha,
     componente,
+    areaOperativa: entero(p.area) ?? 0,
+    accesoTotal: p.accesoTotal === true || p.accesoTotal === 'true',
   };
 }
 
@@ -132,4 +145,19 @@ export function agentesDeLaUnidad(sesion: SesionMovil): AgenteUnidad[] {
 /** "Rango · Nombre · Institución" para mostrar un agente. */
 export function describirAgente(agente: Pick<AgenteUnidad, 'rango' | 'nombre' | 'institucion'>): string {
   return [agente.rango, agente.nombre, agente.institucion].filter(Boolean).join(' · ');
+}
+
+/** AreaOperativaEnum.PreHospitalaria (Domain/Enums). */
+export const AREA_PREHOSPITALARIA = 6;
+
+/**
+ * La unidad trabaja la atención prehospitalaria (ambulancia): su agente o su componente son del área
+ * PreHospitalaria, o el agente tiene acceso total. Con eso la app muestra el formulario clínico.
+ */
+export function esPrehospitalaria(sesion: SesionMovil): boolean {
+  return (
+    sesion.accesoTotal ||
+    sesion.areaOperativa === AREA_PREHOSPITALARIA ||
+    sesion.componente?.areaOperativa === AREA_PREHOSPITALARIA
+  );
 }

@@ -11,7 +11,7 @@
 import type { LocalDb } from '@/features/events/local/eventos-local';
 import type { CategoriaEvento } from '@/features/events/types';
 
-import type { CatalogoItem, CatalogosMovil, ModeloItem, MunicipioItem, PrefijoPlacaItem, TipoEventoItem } from '../api';
+import type { CatalogoItem, CatalogosMovil, HospitalItem, ModeloItem, MunicipioItem, PrefijoPlacaItem, TipoEventoItem } from '../api';
 
 export type EstadoCatalogosLocal = {
   version: string;
@@ -34,7 +34,7 @@ const simple = (nombre: string): Tabla<CatalogoItem> => ({
 });
 
 // Un catálogo de la API por tabla del dispositivo (los prefijos de placa usan dos: ver abajo)
-type CatalogosSimples = Omit<CatalogosMovil, 'prefijosPlaca'>;
+type CatalogosSimples = Omit<CatalogosMovil, 'prefijosPlaca' | 'hospitales'>;
 const TABLAS: { [K in keyof CatalogosSimples]: Tabla<CatalogosSimples[K][number]> } = {
   provincias: simple('cat_provincias'),
   municipios: {
@@ -57,6 +57,12 @@ const TABLAS: { [K in keyof CatalogosSimples]: Tabla<CatalogosSimples[K][number]
     columnas: ['id', 'nombre', 'marca_id', 'tipo_vehiculo_id'],
     valores: (x: ModeloItem) => [x.id, x.nombre, x.marcaId, x.tipoVehiculoId],
   },
+};
+
+const TABLA_HOSPITALES: Tabla<HospitalItem> = {
+  nombre: 'cat_hospitales',
+  columnas: ['id', 'nombre', 'provincia_id'],
+  valores: (x) => [x.id, x.nombre, x.provinciaId ?? null],
 };
 
 const TABLA_PREFIJOS: Tabla<PrefijoPlacaItem> = {
@@ -96,6 +102,8 @@ export async function guardarCatalogos(db: LocalDb, version: string, catalogos: 
       TABLA_PREFIJO_TIPOS,
       prefijos.flatMap((p) => p.tipoVehiculoIds.map((tipoVehiculoId) => ({ prefijoId: p.id, tipoVehiculoId }))),
     );
+    await db.runAsync(`DELETE FROM ${TABLA_HOSPITALES.nombre}`);
+    await insertarEnLotes(db, TABLA_HOSPITALES, catalogos.hospitales ?? []);
     await guardarMeta(db, CLAVE_VERSION, version);
     await guardarMeta(db, CLAVE_SINCRONIZADO, ahora.toISOString());
   });
@@ -253,3 +261,6 @@ export const listarModelos = (db: LocalDb, marcaId: number, tipoVehiculoId?: num
         tipoVehiculoId,
       )
     : db.getAllAsync<CatalogoItem>(`SELECT id, nombre FROM cat_modelos WHERE marca_id = ? ${ORDEN}`, marcaId);
+
+/** Centros de salud del catálogo (para el traslado de la ambulancia). */
+export const listarHospitales = (db: LocalDb) => listarSimple(db, 'cat_hospitales');

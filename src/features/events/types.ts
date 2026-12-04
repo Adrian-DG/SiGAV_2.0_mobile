@@ -6,8 +6,36 @@ export const EstadoEventoValue = {
   Pendiente: 1,
   EnCurso: 2,
   Completado: 3,
+  /** La unidad da seguridad mientras llega el apoyo (grúa o ambulancia). */
+  EnEsperaApoyo: 4,
 } as const;
 export type EstadoEvento = (typeof EstadoEventoValue)[keyof typeof EstadoEventoValue];
+
+/** Domain/Enums/TipoApoyoEnum.cs: apoyo que pide la unidad en campo (la ambulancia la designa Prehospitalaria; la grúa, el call center). */
+export const TipoApoyoValue = {
+  Ambulancia: 1,
+  Grua: 2,
+} as const;
+export type TipoApoyo = (typeof TipoApoyoValue)[keyof typeof TipoApoyoValue];
+
+/** Domain/Enums/PrioridadEventoEnum.cs: la calcula el servidor (heridos o ambulancia = crítica; accidente = alta) y la central puede cambiarla. */
+export const PrioridadValue = {
+  Normal: 1,
+  Alta: 2,
+  Critica: 3,
+} as const;
+export type Prioridad = (typeof PrioridadValue)[keyof typeof PrioridadValue];
+
+export const PRIORIDAD_LABELS: Record<Prioridad, string> = {
+  [PrioridadValue.Normal]: 'Normal',
+  [PrioridadValue.Alta]: 'Alta',
+  [PrioridadValue.Critica]: 'Crítica',
+};
+
+export const TIPO_APOYO_LABELS: Record<TipoApoyo, string> = {
+  [TipoApoyoValue.Ambulancia]: 'ambulancia',
+  [TipoApoyoValue.Grua]: 'grúa',
+};
 
 export const CategoriaEventoValue = {
   Asistencia: 1,

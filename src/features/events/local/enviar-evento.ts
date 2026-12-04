@@ -2,13 +2,18 @@ import { borrarFoto, fotoExiste, type FotoEvidencia } from '@/features/scan/foto
 import { ApiError, NETWORK_ERROR_STATUS } from '@/lib/api-client';
 
 import { actualizarEvento, getEventoDetalle, registrarEvento, subirEvidencia } from '../api';
+import { traspasarEvento } from '../asignados/api';
+import { toRegistrarEventoRequest } from '../form/evento-form';
 import { EstadoEventoValue, TipoEvidenciaValue, type RegistrarEventoResult, type TipoEvidencia } from '../types';
 import {
   asignarServerId,
+  eventosConCambiosPendientes,
+  marcarCambiosPublicados,
   marcarEnviado,
   obtenerEventoLocal,
   registrarErrorEnvio,
   toRequestDeEnvio,
+  versionEvento,
   type EventoLocal,
   type LocalDb,
   type SesionEvento,
@@ -132,4 +137,69 @@ export function describirError(error: unknown): string {
   if (!(error instanceof ApiError)) return error instanceof Error ? error.message : 'No se pudo enviar el evento.';
   if (error.status === NETWORK_ERROR_STATUS) return `${error.message} El evento sigue guardado en el dispositivo.`;
   return [error.message, ...Object.values(error.errors ?? {}).flat()].join('\n');
+}
+
+// ------------------------------------------------------------------ Cambios de un evento publicado
+
+const publicacionesEnCurso = new Map<number, Promise<boolean>>();
+
+/**
+ * Envía a la central lo editado en un evento que ya tiene (publicado con el reporte rápido o asignado), sin
+ * cerrarlo: PUT con los datos completos, sin fotos (esas van con el cierre). Así la central y la ambulancia
+ * ven las personas y vehículos identificados mientras el evento sigue abierto. Devuelve true si llegó; sin
+ * señal devuelve false y el cambio queda marcado para el próximo intento. Un rechazo de la API (p. ej. el
+ * evento pasó a otra unidad) queda en el evento como error y se lanza.
+ */
+export function publicarCambios(db: LocalDb, token: string, sesion: SesionEvento, localId: number): Promise<boolean> {
+  const enCurso = publicacionesEnCurso.get(localId);
+  if (enCurso) return enCurso;
+  const envio = publicar(db, token, sesion, localId).finally(() => publicacionesEnCurso.delete(localId));
+  publicacionesEnCurso.set(localId, envio);
+  return envio;
+}
+
+async function publicar(db: LocalDb, token: string, sesion: SesionEvento, localId: number): Promise<boolean> {
+  const evento = await obtenerEventoLocal(db, localId, sesion);
+  if (!evento || evento.serverId == null || evento.estatus !== 'en_curso') return true;
+  const version = await versionEvento(db, localId);
+  try {
+    await actualizarEvento(token, evento.serverId, toRegistrarEventoRequest(evento.form));
+    await marcarCambiosPublicados(db, localId, version);
+    return true;
+  } catch (error) {
+    if (error instanceof ApiError && error.status === NETWORK_ERROR_STATUS) return false;
+    await registrarErrorEnvio(db, localId, `Los cambios no llegaron a la central: ${describirError(error)}`);
+    throw error;
+  }
+}
+
+/**
+ * Entrega a la ambulancia (ya en el lugar) un evento que esta unidad registró en el teléfono: envía primero
+ * lo registrado y sus fotos (sin cerrarlo), luego la central traspasa el evento a la ambulancia y aquí queda
+ * como enviado. La ambulancia lo cierra; esta unidad queda libre.
+ */
+export async function entregarEvento(db: LocalDb, token: string, sesion: SesionEvento, localId: number, unidadId: number) {
+  const evento = await obtenerEventoLocal(db, localId, sesion);
+  if (!evento || evento.serverId == null) throw new Error('La central aún no tiene este evento: envíelo antes de entregarlo.');
+  if (evento.estatus === 'enviado') return;
+  const resultado = await actualizarEvento(token, evento.serverId, toRegistrarEventoRequest(evento.form));
+  const fotos = fotosPorSubir(evento, resultado);
+  await subirFotos(token, evento.serverId, fotos);
+  await traspasarEvento(token, evento.serverId, unidadId);
+  await marcarEnviado(db, localId, evento.serverId);
+  fotos.forEach((f) => borrarFoto(f.foto.uri));
+}
+
+/** Todos los eventos con cambios sin enviar (al recuperar la señal y en cada reintento). Devuelve cuántos llegaron. */
+export async function publicarCambiosPendientes(db: LocalDb, token: string, sesion: SesionEvento): Promise<number> {
+  let enviados = 0;
+  for (const { localId } of await eventosConCambiosPendientes(db, sesion)) {
+    try {
+      if (await publicarCambios(db, token, sesion, localId)) enviados++;
+      else break; // sin señal: no se insiste con los demás
+    } catch {
+      // El motivo quedó en el evento; se sigue con los otros
+    }
+  }
+  return enviados;
 }

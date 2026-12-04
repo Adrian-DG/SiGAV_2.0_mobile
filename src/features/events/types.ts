@@ -6,6 +6,8 @@ export const EstadoEventoValue = {
   Pendiente: 1,
   EnCurso: 2,
   Completado: 3,
+  /** La unidad da seguridad mientras llega el apoyo (grúa o ambulancia). */
+  EnEsperaApoyo: 4,
 } as const;
 export type EstadoEvento = (typeof EstadoEventoValue)[keyof typeof EstadoEventoValue];
 

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  Alert,
   Image,
   KeyboardAvoidingView,
   Platform,
@@ -27,6 +28,9 @@ import {
 import { ApiError } from '@/lib/api-client';
 
 type FieldStatus = 'idle' | 'checking' | 'valid' | 'invalid';
+
+const FICHA_EN_USO =
+  'Esta ficha ya está en uso por otro agente. En caso de necesitar el acceso, comuníquese con la central.';
 
 export default function LoginScreen() {
   const { signIn, notice } = useSession();
@@ -149,7 +153,13 @@ export default function LoginScreen() {
     try {
       await signIn(unmaskCedula(cedula), ficha, conComponente ? unmaskCedula(componente) : null);
     } catch (error) {
-      setFormError(error instanceof ApiError ? error.message : 'No se pudo iniciar sesión.');
+      // 409: la ficha ya tiene una sesión abierta de otro agente (una sola sesión por ficha)
+      if (error instanceof ApiError && error.status === 409) {
+        Alert.alert('Ficha en uso', error.message || FICHA_EN_USO, [{ text: 'Entendido' }]);
+        setFormError(error.message || FICHA_EN_USO);
+      } else {
+        setFormError(error instanceof ApiError ? error.message : 'No se pudo iniciar sesión.');
+      }
     } finally {
       setIsSigningIn(false);
     }

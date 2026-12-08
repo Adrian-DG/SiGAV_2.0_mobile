@@ -29,10 +29,12 @@ import { UnitSummaryCard } from '@/features/events/components/unit-summary-card'
 import {
   cerradoYaNoSeEnvia,
   describirError,
+  detieneLoteDeEnvio,
   entregarEvento,
   enviarEventoLocal,
   publicarCambiosPendientes,
 } from '@/features/events/local/enviar-evento';
+import { intervaloEnvioAutomaticoMs, registrarIntentoAutomatico } from '@/features/events/local/envio-automatico';
 import {
   asignadosEnDispositivo,
   cerrarEventoLocal,
@@ -86,9 +88,6 @@ const SIN_EVENTOS: Record<EstatusLocal, string> = {
 
 const esErrorDeRed = (error: unknown) => error instanceof ApiError && error.status === NETWORK_ERROR_STATUS;
 
-/** Regla de negocio: los eventos cerrados que no se pudieron enviar se reintentan cada 10 minutos. */
-const INTERVALO_REINTENTO_ENVIO_MS = 10 * 60 * 1000;
-
 const eventos = (n: number) => (n === 1 ? '1 evento' : `${n} eventos`);
 
 type ResultadoLote = { total: number; enviados: number; fallidos: string[] };
@@ -127,6 +126,8 @@ export default function HomeScreen() {
   // Ambulancia: en los eventos donde la designaron registra la atención de los pacientes
   const esAmbulancia = !!session && esPrehospitalaria(session.agente);
   const unidadId = session?.agente.unidadId;
+  // Cada cuánto se envían solos los eventos cerrados (lo fija la API en el token)
+  const intervaloMs = intervaloEnvioAutomaticoMs(session?.agente);
 
   const agenteId = sesion?.agenteId;
 
@@ -262,15 +263,18 @@ export default function HomeScreen() {
 
   /**
    * Envía uno por uno los eventos cerrados (con mala señal, varios a la vez compiten por el ancho
-   * de banda). Si falla por falta de red, no se insiste con los demás. Devuelve null si ya hay un
-   * lote en curso.
+   * de banda). Si falla por falta de red (o terminó la sesión), no se insiste con los demás. Devuelve
+   * null si ya hay un lote en curso. `automatico`: salta los que la API rechazó (no se arreglan
+   * reintentando); el agente los corrige o los envía a mano.
    */
-  async function enviarPorEnviar(): Promise<ResultadoLote | null> {
+  async function enviarPorEnviar(automatico = false): Promise<ResultadoLote | null> {
     if (!token || !sesion || enviandoLote.current) return null;
     enviandoLote.current = true;
     setEnviandoTodos(true);
     try {
-      const porEnviar = await listarEventosLocales(db, sesion, 'por_enviar');
+      const cerrados = await listarEventosLocales(db, sesion, 'por_enviar');
+      // Los más antiguos primero (el listado viene con los más recientes arriba)
+      const porEnviar = (automatico ? cerrados.filter((e) => !e.envioRechazado) : cerrados).reverse();
       const fallidos: string[] = [];
       let enviados = 0;
       for (const [i, item] of porEnviar.entries()) {
@@ -279,7 +283,7 @@ export default function HomeScreen() {
           enviados++;
         } catch (error) {
           fallidos.push(`• ${item.tipos.join(', ') || 'Evento'}: ${describirError(error)}`);
-          if (esErrorDeRed(error)) {
+          if (detieneLoteDeEnvio(error)) {
             const resto = porEnviar.length - i - 1;
             if (resto > 0) fallidos.push(`• ${resto === 1 ? 'Otro evento' : `Otros ${resto} eventos`}: sin intentar, no hay conexión.`);
             break;
@@ -321,7 +325,8 @@ export default function HomeScreen() {
       void enviarCambiosGuardados();
     }
     if (!recuperada || porEnviarAhora === 0) return;
-    void enviarPorEnviar().then((resultado) => {
+    registrarIntentoAutomatico();
+    void enviarPorEnviar(true).then((resultado) => {
       if (!resultado || resultado.total === 0) return;
       toast.mostrar(
         resultado.fallidos.length === 0
@@ -340,8 +345,9 @@ export default function HomeScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isConnected]);
 
-  // Reintento automático de los por enviar: al abrir la pantalla, al volver la app al frente y cada
-  // 10 minutos (también cubre los que fallaron con la API caída, no solo sin señal)
+  // Envío automático de los por enviar (el agente pudo olvidar enviarlos): al abrir la pantalla, al volver
+  // la app al frente y cada intervalo que fija la API en el token (10 min si no lo trae); también cubre los que fallaron con la API caída o por timeout.
+  // Con la app en segundo plano lo hace la tarea de ubicación (features/posicion/seguimiento.ts).
   const reintentarEnvio = useRef<() => Promise<void>>(async () => {});
   useEffect(() => {
     reintentarEnvio.current = async () => {
@@ -350,9 +356,10 @@ export default function HomeScreen() {
       if (red.isConnected === false || red.isInternetReachable === false) return;
       await enviarAtencionesGuardadas();
       await enviarCambiosGuardados();
+      registrarIntentoAutomatico();
       const pendientes = await contarEventosLocales(db, sesion);
       if (pendientes.por_enviar === 0) return;
-      const resultado = await enviarPorEnviar();
+      const resultado = await enviarPorEnviar(true);
       if (!resultado || resultado.enviados === 0) return;
       toast.mostrar({
         mensaje: resultado.enviados === 1 ? 'Se envió 1 evento pendiente' : `Se enviaron ${resultado.enviados} eventos pendientes`,
@@ -364,15 +371,18 @@ export default function HomeScreen() {
     if (!token || !agenteId || !unidadId) return;
     const reintentar = () => void reintentarEnvio.current().catch(() => {});
     reintentar();
-    const intervalo = setInterval(reintentar, INTERVALO_REINTENTO_ENVIO_MS);
+    const intervalo = setInterval(reintentar, intervaloMs);
     const suscripcion = AppState.addEventListener('change', (estado) => {
-      if (estado === 'active') reintentar();
+      if (estado !== 'active') return;
+      // La tarea en segundo plano pudo enviar algunos mientras tanto
+      setRefreshNonce((n) => n + 1);
+      reintentar();
     });
     return () => {
       clearInterval(intervalo);
       suscripcion.remove();
     };
-  }, [token, agenteId, unidadId]);
+  }, [token, agenteId, unidadId, intervaloMs]);
 
   /** Cambios a eventos que la central ya tiene, guardados sin señal (o que la API rechazó por un momento). */
   async function enviarCambiosGuardados() {

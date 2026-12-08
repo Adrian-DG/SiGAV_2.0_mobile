@@ -72,6 +72,8 @@ export type EventoLocalListItem = {
   /** Agente que atiende (null = el de la sesión). */
   agenteAtiendeId: number | null;
   syncError: string | null;
+  /** La API rechazó el último envío (4xx definitivo): el envío automático no lo reintenta. */
+  envioRechazado: boolean;
 };
 
 export type EventoLocal = {
@@ -115,6 +117,8 @@ type EventoRow = {
   agente_atiende_id: number | null;
   synced: number;
   sync_error: string | null;
+  /** v12. */
+  envio_rechazado: number;
 };
 
 type CiudadanoRow = {
@@ -230,7 +234,7 @@ export async function guardarEventoLocal(
            agente_atiende_id = ?,
            fecha_hora_reporte_utc = CASE WHEN server_id IS NULL THEN ? ELSE fecha_hora_reporte_utc END,
            fecha_hora_llegada_utc = CASE WHEN server_id IS NULL THEN ? ELSE fecha_hora_llegada_utc END,
-           sync_error = NULL, updated_at = ?,
+           sync_error = NULL, envio_rechazado = 0, updated_at = ?,
            -- La central ya lo tiene: el cambio se le envía solo (publicarCambios)
            cambios_pendientes = CASE WHEN server_id IS NOT NULL THEN 1 ELSE cambios_pendientes END
          WHERE id = ? AND synced = 0`,
@@ -323,7 +327,7 @@ export async function guardarEventoLocal(
 export async function cerrarEventoLocal(db: LocalDb, localId: number, tipoCierreId: number, ahora: Date = new Date()) {
   const result = await db.runAsync(
     `UPDATE eventos SET estado = ?, tipo_cierre_id = ?, fecha_hora_completado_utc = COALESCE(fecha_hora_completado_utc, ?),
-       sync_error = NULL, updated_at = ?
+       sync_error = NULL, envio_rechazado = 0, updated_at = ?
      WHERE id = ? AND synced = 0`,
     EstadoEventoValue.Completado,
     tipoCierreId,
@@ -353,7 +357,7 @@ export async function importarEventoAsignado(
 }
 
 export async function marcarEnviado(db: LocalDb, localId: number, serverId: number) {
-  await db.runAsync('UPDATE eventos SET synced = 1, server_id = ?, sync_error = NULL WHERE id = ?', serverId, localId);
+  await db.runAsync('UPDATE eventos SET synced = 1, server_id = ?, sync_error = NULL, envio_rechazado = 0 WHERE id = ?', serverId, localId);
 }
 
 /**
@@ -365,8 +369,32 @@ export async function asignarServerId(db: LocalDb, localId: number, serverId: nu
   await db.runAsync('UPDATE eventos SET server_id = ? WHERE id = ? AND synced = 0 AND server_id IS NULL', serverId, localId);
 }
 
-export async function registrarErrorEnvio(db: LocalDb, localId: number, mensaje: string) {
-  await db.runAsync('UPDATE eventos SET sync_error = ? WHERE id = ? AND synced = 0', mensaje, localId);
+/**
+ * Guarda el motivo del último envío fallido. `rechazado`: la API lo rechazó con un error que no se arregla
+ * reintentando (4xx); el envío automático deja de intentarlo hasta que el agente lo corrija o lo envíe a mano.
+ */
+export async function registrarErrorEnvio(db: LocalDb, localId: number, mensaje: string, rechazado = false) {
+  await db.runAsync(
+    'UPDATE eventos SET sync_error = ?, envio_rechazado = ? WHERE id = ? AND synced = 0',
+    mensaje,
+    rechazado ? 1 : 0,
+    localId,
+  );
+}
+
+/**
+ * Cerrados de la sesión que el envío automático debe intentar: sin enviar y sin rechazo de la API. Primero
+ * los que se cerraron hace más tiempo.
+ */
+export async function porEnviarAutomatico(db: LocalDb, sesion: SesionEvento): Promise<number[]> {
+  const filas = await db.getAllAsync<{ id: number }>(
+    `SELECT id FROM eventos
+     WHERE agente_id = ? AND unidad_id = ? AND ${FILTRO_ESTATUS.por_enviar} AND envio_rechazado = 0
+     ORDER BY COALESCE(fecha_hora_completado_utc, fecha_hora_reporte_utc), id`,
+    sesion.agenteId,
+    sesion.unidadId,
+  );
+  return filas.map((f) => f.id);
 }
 
 /**
@@ -575,6 +603,7 @@ export async function listarEventosLocales(db: LocalDb, sesion: SesionEvento, es
       tipoCierre: e.tipo_cierre,
       agenteAtiendeId: e.agente_atiende_id,
       syncError: e.sync_error,
+      envioRechazado: !!e.envio_rechazado,
     };
   });
 }

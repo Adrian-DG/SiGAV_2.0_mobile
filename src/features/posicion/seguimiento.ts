@@ -1,10 +1,11 @@
 import { useSyncExternalStore } from 'react';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import * as Location from 'expo-location';
 import * as SQLite from 'expo-sqlite';
 import * as TaskManager from 'expo-task-manager';
 
 import { TOKEN_KEY } from '@/features/auth/session-store';
+import { enviarPorEnviarSiCorresponde, intervaloEnvioAutomaticoMs } from '@/features/events/local/envio-automatico';
 import { agentesConEventoEnCurso } from '@/features/events/local/eventos-local';
 import { ApiError } from '@/lib/api-client';
 import { leerSesionMovil } from '@/lib/jwt';
@@ -22,6 +23,10 @@ import { reportarPosicion } from './api';
  * - Solo "Mientras se usa la app" (o en web): se envía mientras la app está abierta.
  *
  * Sin conexión simplemente no se envía: solo interesa la posición más reciente, no un historial.
+ *
+ * La tarea en segundo plano también envía los eventos cerrados que quedaron en el teléfono (cada tanto
+ * como diga el token de la sesión, ver features/events/local/envio-automatico.ts) mientras la app no está al frente; al frente lo hace la
+ * pantalla de inicio.
  */
 
 export const TAREA_UBICACION = 'sigav-ubicacion-unidad';
@@ -108,6 +113,19 @@ async function agentesOcupados(token: string): Promise<number[] | undefined> {
   }
 }
 
+/** Eventos cerrados sin enviar de la sesión: se envían si pasó el intervalo desde el último intento. */
+async function enviarEventosPendientes(): Promise<void> {
+  const token = tokenActual ?? (await secureStorage.getItem(TOKEN_KEY).catch(() => null));
+  const sesion = token ? leerSesionMovil(token) : null;
+  if (!token || !sesion) return;
+  try {
+    db ??= SQLite.openDatabaseAsync('sigav.db');
+    await enviarPorEnviarSiCorresponde(await db, token, sesion, intervaloEnvioAutomaticoMs(sesion));
+  } catch {
+    db = null;
+  }
+}
+
 async function procesar(lecturas: Location.LocationObject[], forzar = false): Promise<void> {
   const lectura = lecturas.reduce<Location.LocationObject | null>((ultima, l) => (!ultima || l.timestamp > ultima.timestamp ? l : ultima), null);
   if (!lectura || enviando) return;
@@ -151,6 +169,8 @@ if (Platform.OS !== 'web') {
   TaskManager.defineTask<{ locations: Location.LocationObject[] }>(TAREA_UBICACION, async ({ data, error }) => {
     if (error || !data?.locations?.length) return;
     await procesar(data.locations);
+    // Con la app al frente los envía la pantalla de inicio (con avisos al agente)
+    if (AppState.currentState !== 'active') await enviarEventosPendientes();
   });
 }
 

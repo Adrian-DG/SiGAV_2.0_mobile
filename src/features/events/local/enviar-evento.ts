@@ -67,9 +67,36 @@ async function enviar(db: LocalDb, token: string, sesion: SesionEvento, localId:
     fotos.forEach((f) => borrarFoto(f.foto.uri));
     return resultado;
   } catch (error) {
-    await registrarErrorEnvio(db, localId, describirError(error));
+    // Un rechazo de la API no se arregla reintentando: el envío automático lo deja de intentar
+    const rechazado = esRechazoDefinitivo(error);
+    const mensaje = describirError(error);
+    await registrarErrorEnvio(db, localId, rechazado ? `${mensaje}
+No se reenviará solo: revíselo y envíelo de nuevo.` : mensaje, rechazado);
     throw error;
   }
+}
+
+/** El ApiError del fallo, también cuando vino envuelto (p. ej. al subir una foto). */
+function apiErrorDe(error: unknown): ApiError | null {
+  if (error instanceof ApiError) return error;
+  if (error instanceof Error && error.cause instanceof ApiError) return error.cause;
+  return null;
+}
+
+/**
+ * La API rechazó el envío con un 4xx que reintentar no arregla (validación, permiso, no encontrado,
+ * conflicto). No cuentan: 401 (la sesión terminó: es de la sesión, no del evento), 408, 425 y 429 (pasajeros).
+ * Sin red, timeout o 5xx tampoco: se reintentan.
+ */
+export function esRechazoDefinitivo(error: unknown): boolean {
+  const status = apiErrorDe(error)?.status;
+  return status != null && status >= 400 && status < 500 && ![401, 408, 425, 429].includes(status);
+}
+
+/** Tras este fallo no vale la pena seguir con los demás eventos del lote: no hay red o la sesión terminó. */
+export function detieneLoteDeEnvio(error: unknown): boolean {
+  const status = apiErrorDe(error)?.status;
+  return status === NETWORK_ERROR_STATUS || status === 401;
 }
 
 /**

@@ -1,6 +1,6 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
 
-const DATABASE_VERSION = 11;
+const DATABASE_VERSION = 12;
 
 /**
  * Runs once per install (guarded by PRAGMA user_version), passed as SQLiteProvider's onInit.
@@ -33,6 +33,8 @@ const DATABASE_VERSION = 11;
  * Desde la v10 hay catálogo de hospitales y una cola de atenciones prehospitalarias (ambulancias).
  *
  * Desde la v11 los cambios a un evento que la central ya tiene se le envían solos (cambios_pendientes).
+ *
+ * Desde la v12 un evento que la API rechazó (4xx definitivo) queda marcado y el envío automático lo salta.
  */
 export async function migrateDbIfNeeded(db: SQLiteDatabase): Promise<void> {
   const row = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
@@ -315,6 +317,13 @@ export async function migrateDbIfNeeded(db: SQLiteDatabase): Promise<void> {
     // v11: cambios_pendientes = 1 cuando se editó un evento que la central ya tiene (publicado con el reporte
     // rápido o asignado) y esos cambios aún no le llegan; se envían solos (PUT sin cierre) al haber señal.
     await agregarColumnasFaltantes(db, 'eventos', { cambios_pendientes: 'INTEGER NOT NULL DEFAULT 0' });
+  }
+
+  if (currentVersion < 12) {
+    // v12: envio_rechazado = 1 cuando la API rechazó el envío con un error que no se arregla solo (4xx de
+    // validación, permiso, no encontrado, conflicto). El envío automático no lo reintenta; vuelve a 0 cuando
+    // el agente lo edita, lo vuelve a cerrar o lo envía a mano.
+    await agregarColumnasFaltantes(db, 'eventos', { envio_rechazado: 'INTEGER NOT NULL DEFAULT 0' });
   }
 
   await db.execAsync(`PRAGMA user_version = ${DATABASE_VERSION}`);

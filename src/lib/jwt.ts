@@ -25,6 +25,8 @@ type JwtPayload = {
   componenteArea?: string;
   /** El agente puede usar todos los formularios (p. ej. supervisión). */
   accesoTotal?: string | boolean;
+  /** Minutos entre envíos automáticos de los eventos (AppMovil:EnvioAutomaticoEventosMinutos en la API). */
+  envioEventosMin?: string | number;
 };
 
 function decodeBase64Url(segment: string): string {
@@ -80,6 +82,11 @@ export type SesionMovil = {
   /** AreaOperativaEnum del agente de la sesión (0 si el token no lo trae: tokens anteriores). */
   areaOperativa: number;
   accesoTotal: boolean;
+  /**
+   * Minutos entre envíos automáticos de los eventos cerrados que siguen en el teléfono, según la API; null si
+   * el token no lo trae (tokens anteriores): la app usa su valor por defecto.
+   */
+  envioAutomaticoEventosMinutos: number | null;
 };
 
 /** Un agente de la unidad: el de la sesión o su componente. */
@@ -133,6 +140,7 @@ export function leerSesionMovil(token: string): SesionMovil | null {
     componente,
     areaOperativa: entero(p.area) ?? 0,
     accesoTotal: p.accesoTotal === true || p.accesoTotal === 'true',
+    envioAutomaticoEventosMinutos: entero(p.envioEventosMin == null ? undefined : String(p.envioEventosMin)),
   };
 }
 

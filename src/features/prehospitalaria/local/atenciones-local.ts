@@ -112,6 +112,23 @@ export async function atencionesPendientes(db: LocalDb, sesion: SesionEvento): P
   return filas.map(aModelo);
 }
 
+/**
+ * Atenciones de la sesión que el centro aún no tiene, por número de evento: `borradores` todavía se están
+ * llenando (solo las envía el agente al terminarlas) y `enCola` están listas esperando señal. Bloquean el
+ * cierre de sesión.
+ */
+export async function atencionesSinEnviar(db: LocalDb, sesion: SesionEvento): Promise<{ borradores: number[]; enCola: number[] }> {
+  const filas = await db.getAllAsync<{ evento_server_id: number; synced: number }>(
+    'SELECT evento_server_id, synced FROM atenciones_prehospitalarias WHERE agente_id = ? AND unidad_id = ? AND synced <> 1 ORDER BY updated_at',
+    sesion.agenteId,
+    sesion.unidadId,
+  );
+  return {
+    borradores: filas.filter((f) => f.synced === 2).map((f) => f.evento_server_id),
+    enCola: filas.filter((f) => f.synced !== 2).map((f) => f.evento_server_id),
+  };
+}
+
 /** Borra las ya enviadas hace más de `dias` días (el centro ya las tiene). */
 export async function purgarAtencionesEnviadas(db: LocalDb, ahora: Date, dias = 7) {
   const limite = new Date(ahora.getTime() - dias * 24 * 60 * 60 * 1000).toISOString();

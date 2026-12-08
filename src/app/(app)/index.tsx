@@ -19,7 +19,7 @@ import { completarEvento, getDenominacionActual, getEstadisticasEventosHoy } fro
 import { agentesDeLaUnidad, describirAgente, esPrehospitalaria } from '@/lib/jwt';
 import { retirarApoyo, solicitarApoyo } from '@/features/prehospitalaria/api';
 import { SolicitarApoyoSheet } from '@/features/prehospitalaria/components/solicitar-apoyo-sheet';
-import { purgarAtencionesEnviadas } from '@/features/prehospitalaria/local/atenciones-local';
+import { atencionesSinEnviar, purgarAtencionesEnviadas } from '@/features/prehospitalaria/local/atenciones-local';
 import { enviarAtencionesPendientes } from '@/features/prehospitalaria/local/enviar-atenciones';
 import { publicarEventoEnCurso } from '@/features/prehospitalaria/local/publicar-evento';
 import { EventCard } from '@/features/events/components/event-card';
@@ -90,6 +90,7 @@ const SIN_EVENTOS: Record<EstatusLocal, string> = {
 const esErrorDeRed = (error: unknown) => error instanceof ApiError && error.status === NETWORK_ERROR_STATUS;
 
 const eventos = (n: number) => (n === 1 ? '1 evento' : `${n} eventos`);
+const numerosEvento = (ids: number[]) => ids.map((id) => `No. ${id}`).join(', ');
 
 type ResultadoLote = { total: number; enviados: number; fallidos: string[] };
 
@@ -474,10 +475,11 @@ export default function HomeScreen() {
   const cerrandoSesion = useRef(false);
 
   /**
-   * Cerrar sesión: primero se confirma. Los eventos solo viven en este teléfono hasta enviarlos, así
-   * que no se sale con eventos sin enviar: los en curso deben cerrarse antes y los por enviar se
-   * envían aquí mismo (si alguno no se puede enviar, la sesión sigue abierta). Confirmado que no queda
-   * ninguno pendiente, se borran del teléfono los eventos de la sesión (el centro ya los tiene).
+   * Cerrar sesión: primero se confirma. Los eventos y las atenciones prehospitalarias solo viven en este
+   * teléfono hasta enviarlos, así que no se sale con nada sin enviar: los eventos en curso y las atenciones
+   * en borrador deben terminarse antes, y lo que está listo en cola se envía aquí mismo (si algo no se puede
+   * enviar, la sesión sigue abierta). Confirmado que no queda nada pendiente, se borran del teléfono los
+   * eventos de la sesión (el centro ya los tiene).
    */
   function pedirCierreSesion() {
     if (cerrandoSesion.current) return;
@@ -504,50 +506,70 @@ export default function HomeScreen() {
       return;
     }
 
-    if (pendientes.por_enviar === 0) {
+    const atenciones = await atencionesSinEnviar(db, sesion);
+    if (atenciones.borradores.length > 0) {
+      Alert.alert(
+        'Tiene atenciones sin terminar',
+        `${
+          atenciones.borradores.length === 1
+            ? 'Hay 1 atención prehospitalaria'
+            : `Hay ${atenciones.borradores.length} atenciones prehospitalarias`
+        } sin terminar (${numerosEvento(atenciones.borradores)}). ` + 'Termínelas y envíelas antes de cerrar sesión.',
+      );
+      return;
+    }
+
+    if (pendientes.por_enviar === 0 && atenciones.enCola.length === 0) {
       await borrarEventosYCerrarSesion();
       return;
     }
 
-    setEstatus('por_enviar');
+    if (pendientes.por_enviar > 0) setEstatus('por_enviar');
+    const partes = [
+      pendientes.por_enviar > 0 && (pendientes.por_enviar === 1 ? '1 evento cerrado' : `${pendientes.por_enviar} eventos cerrados`),
+      atenciones.enCola.length > 0 &&
+        (atenciones.enCola.length === 1 ? '1 atención prehospitalaria' : `${atenciones.enCola.length} atenciones prehospitalarias`),
+    ].filter(Boolean);
     Alert.alert(
-      'Tiene eventos sin enviar',
-      `${pendientes.por_enviar === 1 ? 'Hay 1 evento cerrado' : `Hay ${pendientes.por_enviar} eventos cerrados`} sin enviar al centro. ` +
-        'Se enviarán ahora y luego se cerrará la sesión.',
+      'Tiene envíos pendientes',
+      `Hay ${partes.join(' y ')} sin enviar al centro. Se enviarán ahora y luego se cerrará la sesión.`,
       [
         { text: 'Cancelar', style: 'cancel' },
-        { text: 'Enviar y cerrar sesión', onPress: () => void enviarPendientesYCerrarSesion() },
+        { text: 'Enviar y cerrar sesión', onPress: () => void enviarPendientesYCerrarSesion(pendientes.por_enviar > 0) },
       ],
     );
   }
 
-  async function enviarPendientesYCerrarSesion() {
+  async function enviarPendientesYCerrarSesion(hayEventos: boolean) {
     if (!token || !sesion || cerrandoSesion.current) return;
     cerrandoSesion.current = true;
     try {
-      toast.mostrar({ mensaje: `Enviando ${eventos(conteo?.por_enviar ?? 0)}…`, duracion: 60_000 });
-      const resultado = await enviarPorEnviar();
-      if (!resultado) {
-        toast.mostrar({ mensaje: 'Ya se están enviando los eventos. Espere y vuelva a cerrar sesión.' });
-        return;
-      }
-      const { fallidos } = resultado;
+      toast.mostrar({ mensaje: 'Enviando pendientes…', duracion: 60_000 });
 
-      if (fallidos.length > 0) {
-        toast.mostrar({ mensaje: 'No se cerró la sesión: hay eventos sin enviar', icono: 'error' });
-        Alert.alert(
-          'No se pudo cerrar la sesión',
-          `${
-            resultado.total - resultado.enviados === 1
-              ? '1 evento no se pudo enviar'
-              : `${resultado.total - resultado.enviados} eventos no se pudieron enviar`
-          }. ` +
-            `Siguen guardados en el teléfono; reintente cuando tenga señal.\n\n${fallidos.join('\n')}`,
-        );
-        return;
+      if (hayEventos) {
+        const resultado = await enviarPorEnviar();
+        if (!resultado) {
+          toast.mostrar({ mensaje: 'Ya se están enviando los eventos. Espere y vuelva a cerrar sesión.' });
+          return;
+        }
+        const { fallidos } = resultado;
+        if (fallidos.length > 0) {
+          toast.mostrar({ mensaje: 'No se cerró la sesión: hay eventos sin enviar', icono: 'error' });
+          Alert.alert(
+            'No se pudo cerrar la sesión',
+            `${
+              resultado.total - resultado.enviados === 1
+                ? '1 evento no se pudo enviar'
+                : `${resultado.total - resultado.enviados} eventos no se pudieron enviar`
+            }. ` + `Siguen guardados en el teléfono; reintente cuando tenga señal.\n\n${fallidos.join('\n')}`,
+          );
+          return;
+        }
       }
 
-      toast.mostrar({ mensaje: 'Eventos enviados', icono: 'exito' });
+      // Las que fallen quedan en cola con su error; la revisión final de borrarEventosYCerrarSesion lo detecta
+      await enviarAtencionesPendientes(db, token, sesion);
+
       await borrarEventosYCerrarSesion();
     } finally {
       cerrandoSesion.current = false;
@@ -556,8 +578,9 @@ export default function HomeScreen() {
 
   /**
    * Último paso del cierre: vuelve a contar en la base (un envío automático o una edición pudieron cambiar
-   * algo desde la primera revisión). Solo si la sesión no tiene eventos en curso ni por enviar se borran sus
-   * eventos del teléfono, con sus fotos, y se cierra la sesión; si queda alguno, la sesión sigue abierta.
+   * algo desde la primera revisión). Solo si la sesión no tiene eventos en curso o por enviar ni atenciones
+   * sin enviar se borran sus eventos del teléfono, con sus fotos, y se cierra la sesión; si queda algo, la
+   * sesión sigue abierta.
    */
   async function borrarEventosYCerrarSesion() {
     if (!sesion) {
@@ -565,16 +588,33 @@ export default function HomeScreen() {
       return;
     }
     const pendientes = await contarEventosLocales(db, sesion);
-    const sinEnviar = pendientes.en_curso + pendientes.por_enviar;
-    if (sinEnviar > 0) {
+    const eventosSinEnviar = pendientes.en_curso + pendientes.por_enviar;
+    if (eventosSinEnviar > 0) {
       setEstatus(pendientes.en_curso > 0 ? 'en_curso' : 'por_enviar');
       Alert.alert(
         'No se pudo cerrar la sesión',
-        `${sinEnviar === 1 ? 'Hay 1 evento' : `Hay ${sinEnviar} eventos`} sin enviar al centro. ` +
+        `${eventosSinEnviar === 1 ? 'Hay 1 evento' : `Hay ${eventosSinEnviar} eventos`} sin enviar al centro. ` +
           'Ciérrelos y envíelos antes de cerrar sesión.',
       );
       return;
     }
+
+    const atenciones = await atencionesSinEnviar(db, sesion);
+    const atencionesPendientes = [...atenciones.borradores, ...atenciones.enCola];
+    if (atencionesPendientes.length > 0) {
+      toast.mostrar({ mensaje: 'No se cerró la sesión: hay atenciones sin enviar', icono: 'error' });
+      Alert.alert(
+        'No se pudo cerrar la sesión',
+        `${
+          atencionesPendientes.length === 1
+            ? 'Hay 1 atención prehospitalaria'
+            : `Hay ${atencionesPendientes.length} atenciones prehospitalarias`
+        } sin enviar al centro (${numerosEvento(atencionesPendientes)}). ` +
+          'Siguen guardadas en el teléfono; termínelas o reintente cuando tenga señal.',
+      );
+      return;
+    }
+
     try {
       const fotos = await borrarEventosEnviadosDeSesion(db, sesion);
       fotos.forEach(borrarFoto);

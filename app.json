@@ -56,7 +56,7 @@
           "sounds": ["./assets/sounds/alerta_aguda.wav"]
         }
       ],
-      "expo-sqlite",
+      ["expo-sqlite", { "useSQLCipher": true }],
       [
         "expo-location",
         {

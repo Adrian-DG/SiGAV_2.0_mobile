@@ -132,6 +132,8 @@ function borrar(ruta) {
 const env = { ...leerEnv('.env'), ...leerEnv('.env.local'), ...process.env };
 const url = env[config.variable];
 if (config.requerida && !url) fallar(`Falta ${config.variable} para el ambiente "${ambiente}". Agréguela en .env.local.`);
+if ((env.EXPO_PUBLIC_SQLITE_KEY ?? '').length < 16)
+  fallar('Falta EXPO_PUBLIC_SQLITE_KEY (mínimo 16 caracteres) en .env.local: clave de cifrado de la base del dispositivo.');
 
 const paquete = paqueteAndroid();
 if (!paquete) fallar('No se encontró expo.android.package en app.json.');

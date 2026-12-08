@@ -1,13 +1,14 @@
 import { useSyncExternalStore } from 'react';
 import { AppState, Platform } from 'react-native';
 import * as Location from 'expo-location';
-import * as SQLite from 'expo-sqlite';
+import type * as SQLite from 'expo-sqlite';
 import * as TaskManager from 'expo-task-manager';
 
 import { TOKEN_KEY } from '@/features/auth/session-store';
 import { enviarPorEnviarSiCorresponde, intervaloEnvioAutomaticoMs } from '@/features/events/local/envio-automatico';
 import { agentesConEventoEnCurso } from '@/features/events/local/eventos-local';
 import { ApiError } from '@/lib/api-client';
+import { abrirBaseLocal } from '@/lib/db/base-local';
 import { leerSesionMovil } from '@/lib/jwt';
 import { secureStorage } from '@/lib/storage';
 
@@ -105,7 +106,7 @@ async function agentesOcupados(token: string): Promise<number[] | undefined> {
   const sesion = leerSesionMovil(token);
   if (!sesion) return undefined;
   try {
-    db ??= SQLite.openDatabaseAsync('sigav.db');
+    db ??= abrirBaseLocal();
     return await agentesConEventoEnCurso(await db, sesion);
   } catch {
     db = null;
@@ -119,7 +120,7 @@ async function enviarEventosPendientes(): Promise<void> {
   const sesion = token ? leerSesionMovil(token) : null;
   if (!token || !sesion) return;
   try {
-    db ??= SQLite.openDatabaseAsync('sigav.db');
+    db ??= abrirBaseLocal();
     await enviarPorEnviarSiCorresponde(await db, token, sesion, intervaloEnvioAutomaticoMs(sesion));
   } catch {
     db = null;

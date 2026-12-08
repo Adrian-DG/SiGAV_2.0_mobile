@@ -16,7 +16,10 @@ App de campo de Asistencia Vial para las unidades (Expo SDK 57 · React Native �
    EXPO_PUBLIC_API_URL_LOCAL=http://<IP-de-la-PC-en-la-LAN>:5282/api
    EXPO_PUBLIC_API_URL_DEV_TUNNEL=https://<id>-7148.use2.devtunnels.ms
    EXPO_PUBLIC_API_URL_PRODUCTION=https://<api publicada>
+   EXPO_PUBLIC_SQLITE_KEY=<clave de cifrado de la base, mínimo 16 caracteres>
    ```
+
+   `EXPO_PUBLIC_SQLITE_KEY` es obligatoria: la base local (`sigav.db`, en `<documentos de la app>/sigav/datos/`) se cifra con SQLCipher usando esa clave (ver `src/lib/db/base-local.ts`). Todos los builds que se instalen en los dispositivos deben usar la misma clave: si cambia, los equipos ya instalados no podrán abrir su base. Para inspeccionar una base copiada del dispositivo, ábrala con DB Browser for SQLite (SQLCipher 4) y esa clave.
 
    `EXPO_PUBLIC_API_URL_LOCAL` es opcional: sin valor se detecta sola (`localhost` en web, la IP que sirve Metro en emulador/dispositivo). Para un dispositivo físico la API debe escuchar en la red local (no solo en `localhost`), y para la versión web debe permitir CORS desde el origen de Expo.
 

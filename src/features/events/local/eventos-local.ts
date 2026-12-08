@@ -512,8 +512,26 @@ export async function purgarEnviadosAntiguos(db: LocalDb, ahora: Date, dias = DI
     'SELECT id FROM eventos WHERE synced = 1 AND COALESCE(fecha_hora_completado_utc, fecha_hora_reporte_utc) < ?',
     limite,
   );
-  if (viejos.length === 0) return [];
-  const ids = viejos.map((v) => v.id);
+  return borrarEnviados(db, viejos.map((v) => v.id));
+}
+
+/**
+ * Al cerrar sesión, ya confirmado que la sesión no tiene nada sin enviar: borra del teléfono todos sus
+ * eventos (el centro ya los tiene). Solo toca los enviados; uno sin enviar nunca se borra aquí. Devuelve
+ * las fotos que quedaran, para borrarlas.
+ */
+export async function borrarEventosEnviadosDeSesion(db: LocalDb, sesion: SesionEvento): Promise<string[]> {
+  const filas = await db.getAllAsync<{ id: number }>(
+    'SELECT id FROM eventos WHERE agente_id = ? AND unidad_id = ? AND synced = 1',
+    sesion.agenteId,
+    sesion.unidadId,
+  );
+  return borrarEnviados(db, filas.map((f) => f.id));
+}
+
+/** Borra eventos ya enviados con sus tipos, vehículos y personas; devuelve las fotos que tenían. */
+async function borrarEnviados(db: LocalDb, ids: number[]): Promise<string[]> {
+  if (ids.length === 0) return [];
   const marcadores = ids.map(() => '?').join(', ');
   const fotos = await db.getAllAsync<{ foto_uri: string }>(
     `SELECT foto_uri FROM evento_vehiculos WHERE evento_id IN (${marcadores}) AND foto_uri IS NOT NULL

@@ -37,6 +37,7 @@ import {
 import { intervaloEnvioAutomaticoMs, registrarIntentoAutomatico } from '@/features/events/local/envio-automatico';
 import {
   asignadosEnDispositivo,
+  borrarEventosEnviadosDeSesion,
   cerrarEventoLocal,
   contarEventosLocales,
   descartarEventoLocal,
@@ -475,7 +476,8 @@ export default function HomeScreen() {
   /**
    * Cerrar sesión: primero se confirma. Los eventos solo viven en este teléfono hasta enviarlos, así
    * que no se sale con eventos sin enviar: los en curso deben cerrarse antes y los por enviar se
-   * envían aquí mismo (si alguno no se puede enviar, la sesión sigue abierta).
+   * envían aquí mismo (si alguno no se puede enviar, la sesión sigue abierta). Confirmado que no queda
+   * ninguno pendiente, se borran del teléfono los eventos de la sesión (el centro ya los tiene).
    */
   function pedirCierreSesion() {
     if (cerrandoSesion.current) return;
@@ -503,7 +505,7 @@ export default function HomeScreen() {
     }
 
     if (pendientes.por_enviar === 0) {
-      await signOut();
+      await borrarEventosYCerrarSesion();
       return;
     }
 
@@ -546,10 +548,41 @@ export default function HomeScreen() {
       }
 
       toast.mostrar({ mensaje: 'Eventos enviados', icono: 'exito' });
-      await signOut();
+      await borrarEventosYCerrarSesion();
     } finally {
       cerrandoSesion.current = false;
     }
+  }
+
+  /**
+   * Último paso del cierre: vuelve a contar en la base (un envío automático o una edición pudieron cambiar
+   * algo desde la primera revisión). Solo si la sesión no tiene eventos en curso ni por enviar se borran sus
+   * eventos del teléfono, con sus fotos, y se cierra la sesión; si queda alguno, la sesión sigue abierta.
+   */
+  async function borrarEventosYCerrarSesion() {
+    if (!sesion) {
+      await signOut();
+      return;
+    }
+    const pendientes = await contarEventosLocales(db, sesion);
+    const sinEnviar = pendientes.en_curso + pendientes.por_enviar;
+    if (sinEnviar > 0) {
+      setEstatus(pendientes.en_curso > 0 ? 'en_curso' : 'por_enviar');
+      Alert.alert(
+        'No se pudo cerrar la sesión',
+        `${sinEnviar === 1 ? 'Hay 1 evento' : `Hay ${sinEnviar} eventos`} sin enviar al centro. ` +
+          'Ciérrelos y envíelos antes de cerrar sesión.',
+      );
+      return;
+    }
+    try {
+      const fotos = await borrarEventosEnviadosDeSesion(db, sesion);
+      fotos.forEach(borrarFoto);
+    } catch (e) {
+      // Ya están en el centro: si no se pudieron borrar, la purga de enviados antiguos los quitará después
+      console.warn('[cerrar sesión] no se pudieron borrar los eventos enviados', e instanceof Error ? e.message : e);
+    }
+    await signOut();
   }
 
   /**

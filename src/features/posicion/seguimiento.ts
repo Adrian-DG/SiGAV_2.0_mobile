@@ -13,7 +13,7 @@ import { abrirBaseLocal } from '@/lib/db/base-local';
 import { leerSesionMovil } from '@/lib/jwt';
 import { secureStorage } from '@/lib/storage';
 
-import { reportarPosicion, type AvisoPendiente } from './api';
+import { actualizarOcupacion, reportarPosicion, type AvisoPendiente } from './api';
 
 /**
  * Seguimiento de la unidad mientras hay sesión: la app envía su posición al servidor cada ~30 s
@@ -100,6 +100,19 @@ let vigilancia: Location.LocationSubscription | null = null;
 /** Última lectura enviada: con ella se reporta un cambio de ocupación sin esperar al GPS. */
 let ultimaLectura: Location.LocationObject | null = null;
 
+/**
+ * Ocupación que el servidor ya conoce (ids ordenados): solo se informa cuando cambia, así recargar la
+ * pantalla de inicio no gasta envíos. null = no se sabe (al iniciar o tras un error).
+ */
+let ocupacionInformada: string | null = null;
+/** Los envíos de ocupación van de a uno y en orden: el último estado es el que queda en el servidor. */
+let colaOcupacion: Promise<void> = Promise.resolve();
+let reintentoOcupacion: ReturnType<typeof setTimeout> | null = null;
+/** Sin red o con el servidor caído, se reintenta pronto: el call center podría asignar a un agente ocupado. */
+const REINTENTO_OCUPACION_MS = 15_000;
+
+const claveOcupacion = (agentes: number[]) => [...agentes].sort((a, b) => a - b).join(',');
+
 /** Mientras siga sin confirmarse, el aviso se repite cada tanto (el acuse lo envía la app al abrirla). */
 const REPETIR_AVISO_MS = 3 * 60_000;
 /** Aviso (evento + hora en que la central avisó) → cuándo se mostró por última vez. */
@@ -169,6 +182,7 @@ async function procesar(lecturas: Location.LocationObject[], forzar = false): Pr
   const { latitude, longitude, accuracy, heading, speed } = lectura.coords;
   enviando = true;
   try {
+    const ocupados = await agentesOcupados(token);
     const respuesta = await reportarPosicion(token, {
       latitud: Number(latitude.toFixed(6)),
       longitud: Number(longitude.toFixed(6)),
@@ -176,8 +190,9 @@ async function procesar(lecturas: Location.LocationObject[], forzar = false): Pr
       rumbo: heading !== null && heading >= 0 ? heading : null,
       velocidadKmh: speed !== null && speed >= 0 ? speed * 3.6 : null,
       fechaHoraGpsUtc: new Date(lectura.timestamp).toISOString(),
-      agentesOcupados: await agentesOcupados(token),
+      agentesOcupados: ocupados,
     });
+    if (ocupados) ocupacionInformada = claveOcupacion(ocupados);
     ultimaLectura = lectura;
     ultimoEnvio = Date.now();
     registrarEnvio(ultimoEnvio);
@@ -251,7 +266,10 @@ function detenerVigilancia(): void {
 export async function iniciarSeguimiento(token: string): Promise<void> {
   const tokenAnterior = tokenActual;
   tokenActual = token;
-  if (tokenAnterior !== token) ultimoEnvio = 0;
+  if (tokenAnterior !== token) {
+    ultimoEnvio = 0;
+    ocupacionInformada = null;
+  }
 
   try {
     const primerPlano = await Location.requestForegroundPermissionsAsync();
@@ -296,12 +314,39 @@ export async function pedirPermisoSegundoPlano(): Promise<boolean> {
 }
 
 /**
- * Los eventos en curso del dispositivo cambiaron (se registró, cerró o envió uno): se reporta la
- * ocupación de los agentes de inmediato con la última lectura, sin esperar la próxima del GPS (el
- * servidor la toma aunque la lectura sea la misma).
+ * Los eventos en curso del dispositivo pudieron cambiar (se registró, cerró o envió uno): si cambió qué
+ * agentes están ocupados, se informa de inmediato y sin GPS (PUT /unidades/ocupacion). Sin red se reintenta
+ * a los {@link REINTENTO_OCUPACION_MS}; un servidor anterior al endpoint la recibe con la última lectura.
  */
 export function reportarOcupacion(): void {
-  if (tokenActual && ultimaLectura) void procesar([ultimaLectura], true);
+  if (reintentoOcupacion) clearTimeout(reintentoOcupacion);
+  reintentoOcupacion = null;
+  colaOcupacion = colaOcupacion.then(informarOcupacion, informarOcupacion);
+}
+
+async function informarOcupacion(): Promise<void> {
+  const token = tokenActual;
+  if (!token) return;
+  const ocupados = await agentesOcupados(token);
+  if (!ocupados || tokenActual !== token) return;
+  const clave = claveOcupacion(ocupados);
+  if (clave === ocupacionInformada) return;
+
+  try {
+    await actualizarOcupacion(token, ocupados);
+    if (tokenActual === token) ocupacionInformada = clave;
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) {
+      await detenerSeguimiento();
+      return;
+    }
+    if (error instanceof ApiError && error.status === 404) {
+      // Servidor sin el endpoint: va con la posición (el servidor toma la ocupación aunque la lectura se repita)
+      if (ultimaLectura) await procesar([ultimaLectura], true);
+      return;
+    }
+    if (tokenActual === token) reintentoOcupacion = setTimeout(reportarOcupacion, REINTENTO_OCUPACION_MS);
+  }
 }
 
 /** Deja de enviar (al cerrar sesión o si el servidor rechaza los envíos, con su motivo). */
@@ -309,6 +354,9 @@ export async function detenerSeguimiento(mensaje?: string): Promise<void> {
   tokenActual = null;
   ultimoEnvio = 0;
   ultimaLectura = null;
+  ocupacionInformada = null;
+  if (reintentoOcupacion) clearTimeout(reintentoOcupacion);
+  reintentoOcupacion = null;
   detenerVigilancia();
   if (await tareaIniciada()) await Location.stopLocationUpdatesAsync(TAREA_UBICACION).catch(() => {});
   actualizar(mensaje ? { modo: 'detenido', mensaje } : { modo: 'inactivo' });

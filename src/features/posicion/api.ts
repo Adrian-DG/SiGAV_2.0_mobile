@@ -39,6 +39,15 @@ export function reportarPosicion(token: string, body: ReportarPosicionRequest) {
 }
 
 /**
+ * PUT /api/unidades/ocupacion — solo qué agentes de la sesión atienden un evento que está en el dispositivo,
+ * sin lectura de GPS. 204 también si el servidor aún no tiene la posición de la unidad; 401 la sesión fue
+ * cerrada. Un servidor anterior al endpoint responde 404.
+ */
+export function actualizarOcupacion(token: string, agentesOcupados: number[]) {
+  return apiRequest<null>('/unidades/ocupacion', { method: 'PUT', token, body: { agentesOcupados }, timeoutMs: 10_000 });
+}
+
+/**
  * POST /api/authentication/movil/logout — la unidad deja de mostrarse en línea y otro agente
  * puede iniciar sesión con ella de inmediato.
  */

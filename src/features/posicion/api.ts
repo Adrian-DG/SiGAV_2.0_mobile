@@ -16,13 +16,26 @@ export type ReportarPosicionRequest = {
   agentesOcupados?: number[];
 };
 
+/** Aviso de la central que la unidad aún no confirmó haber visto (ver ReportarPosicion.cs). */
+export type AvisoPendiente = {
+  eventoId: number;
+  /** Como en la notificación de SignalR: evento-asignado o apoyo-solicitado. */
+  tipo: string;
+  titulo: string;
+  mensaje: string;
+  fechaHoraAvisadaUtc: string;
+};
+
+/** Versiones del servidor anteriores al acuse respondían 204 (sin cuerpo). */
+export type ReportarPosicionResult = { avisosPendientes?: AvisoPendiente[] } | null;
+
 /**
- * POST /api/unidades/posicion — posición de la unidad de la sesión. 204 si se aceptó (o se ignoró
- * por llegar muy seguida); 403 la unidad ya no puede operar; 409 otro agente la opera; 401 la
+ * POST /api/unidades/posicion — posición de la unidad de la sesión, con los avisos de la central sin
+ * confirmar (también si se ignoró por llegar muy seguida); 403 la unidad ya no puede operar; 409 otro agente la opera; 401 la
  * sesión fue cerrada (logout o front desk la liberó).
  */
 export function reportarPosicion(token: string, body: ReportarPosicionRequest) {
-  return apiRequest<null>('/unidades/posicion', { method: 'POST', token, body, timeoutMs: 10_000 });
+  return apiRequest<ReportarPosicionResult>('/unidades/posicion', { method: 'POST', token, body, timeoutMs: 10_000 });
 }
 
 /**

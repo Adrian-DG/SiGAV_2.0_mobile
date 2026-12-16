@@ -37,6 +37,8 @@ type EventoAsignadoCardProps = {
   onEditar: () => Promise<void>;
   /** Unidad de apoyo solicitada: avisa que llegó al lugar. */
   onConfirmarLlegadaApoyo: () => Promise<void>;
+  /** Antes de llegar (principal pendiente o apoyo solicitado): avisa a la central que sale hacia el lugar. */
+  onEnCamino: () => Promise<void>;
   /** Unidad principal: pide apoyo, ambulancia o grúa (sin indicar, no se ofrece). */
   onPedirApoyo?: () => void;
   /** Unidad de apoyo que no registra atención (p. ej. la grúa): termina su parte y queda libre. */
@@ -68,6 +70,7 @@ export function EventoAsignadoCard({
   onCambiarAgente,
   onEditar,
   onConfirmarLlegadaApoyo,
+  onEnCamino,
   onPedirApoyo,
   onRetirarApoyo,
   onAtender,
@@ -84,6 +87,9 @@ export function EventoAsignadoCard({
   const atiende = agentes?.find((a) => a.agenteId === evento.agenteId);
   const esGrua = evento.tipoApoyo === TipoApoyoValue.Grua;
   const pendientes = (evento.apoyosPendientes ?? []).map((t) => TIPO_APOYO_LABELS[t]);
+  /** Aún no llega al lugar: puede avisar que va en camino y luego marcar «Llegué». */
+  const porLlegar = (esPrincipal && pendiente) || (apoyoSinLlegar && !completado);
+  const enCamino = porLlegar && !!evento.fechaHoraEnCamino;
 
   /** Finalizar se confirma: la unidad deja de ver el evento y queda libre para otro. */
   function retirar() {
@@ -153,6 +159,7 @@ export function EventoAsignadoCard({
         {!!evento.comentario && <Text style={styles.comentario}>{evento.comentario}</Text>}
         <Text style={styles.fecha}>Reportado {formatFecha(evento.fechaHoraReporte)}</Text>
         {!!atiende && <Text style={styles.fecha}>Atiende: {describirAgente(atiende)}</Text>}
+        {enCamino && <Text style={styles.enCamino}>En camino desde {formatFecha(evento.fechaHoraEnCamino!)}</Text>}
         {esPrincipal && !apoyo && pendientes.length > 0 && (
           <Text style={styles.apoyo}>Esperando que se designe: {pendientes.join(' y ')}.</Text>
         )}
@@ -191,9 +198,18 @@ export function EventoAsignadoCard({
       )}
 
       <View style={styles.actions}>
-        {/* Una acción principal según el momento: llegar (pendiente) o completarlo (en curso) */}
+        {/* Una acción principal según el momento: salir, llegar (pendiente) o completarlo (en curso) */}
+        {porLlegar && !enCamino && (
+          <Button label="En camino" icon="ubicacion" style={styles.principal} loading={ocupado} onPress={() => void ejecutar(onEnCamino)} />
+        )}
         {esPrincipal && pendiente && (
-          <Button label="Llegué" style={styles.principal} loading={ocupado} onPress={() => void ejecutar(onIniciar)} />
+          <Button
+            label="Llegué"
+            variant={enCamino ? 'primary' : 'outline'}
+            style={styles.principal}
+            loading={ocupado}
+            onPress={() => void ejecutar(onIniciar)}
+          />
         )}
         {esPrincipal && !pendiente && (
           <Button
@@ -205,7 +221,13 @@ export function EventoAsignadoCard({
           />
         )}
         {apoyoSinLlegar && !completado && (
-          <Button label="Llegué" style={styles.principal} loading={ocupado} onPress={() => void ejecutar(onConfirmarLlegadaApoyo)} />
+          <Button
+            label="Llegué"
+            variant={enCamino ? 'primary' : 'outline'}
+            style={styles.principal}
+            loading={ocupado}
+            onPress={() => void ejecutar(onConfirmarLlegadaApoyo)}
+          />
         )}
         {!!onAtender && !esPrincipal && (
           <Button
@@ -316,6 +338,11 @@ const styles = StyleSheet.create({
   fecha: {
     fontSize: 12,
     color: Palette.neutral[500],
+  },
+  enCamino: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: Palette.primary[700],
   },
   agentes: {
     flexDirection: 'row',

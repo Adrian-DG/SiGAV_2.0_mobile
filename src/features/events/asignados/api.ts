@@ -34,6 +34,8 @@ export type EventoAsignado = {
   apoyos?: ApoyoEnEvento[] | null;
   /** La central espera que la unidad confirme que vio el aviso (ver confirmarRecibido). */
   acusePendiente?: boolean;
+  /** Cuándo la unidad marcó «En camino» (ver marcarEnCamino); null = aún no. */
+  fechaHoraEnCamino?: string | null;
 };
 
 /** Mirrors ApoyoEnEventoViewModel. llego = ya está en el lugar. */
@@ -64,6 +66,14 @@ export function iniciarEvento(token: string, eventoId: number) {
  */
 export function confirmarRecibido(token: string, eventoId: number) {
   return apiRequest<void>(`/eventos/${eventoId}/recibido`, { method: 'PATCH', token });
+}
+
+/**
+ * PATCH /api/eventos/{id}/en-camino — la unidad sale hacia el lugar (principal de un evento pendiente o apoyo
+ * solicitado). Cuenta como acuse; idempotente. 409 si ya está en el lugar.
+ */
+export function marcarEnCamino(token: string, eventoId: number) {
+  return apiRequest<void>(`/eventos/${eventoId}/en-camino`, { method: 'PATCH', token });
 }
 
 /** PATCH /api/eventos/{id}/llegada-apoyo — la unidad de apoyo solicitada llegó (el estado del evento no cambia). */

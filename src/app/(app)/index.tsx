@@ -66,6 +66,7 @@ import {
   confirmarRecibido,
   getEventosAsignados,
   iniciarEvento,
+  marcarEnCamino,
   marcarEnEsperaApoyo,
   reanudarAtencion,
   registrarServicioGrua,
@@ -810,6 +811,7 @@ export default function HomeScreen() {
                     onConfirmarLlegadaApoyo={() =>
                       operarAsignado(() => confirmarLlegadaApoyo(token, evento.id), 'No se pudo registrar la llegada')
                     }
+                    onEnCamino={() => operarAsignado(() => marcarEnCamino(token, evento.id), 'No se pudo avisar que va en camino')}
                     onPedirApoyo={
                       evento.estado !== EstadoEventoValue.Completado
                         ? () => setPedidoApoyo({ serverId: evento.id, localId: null })

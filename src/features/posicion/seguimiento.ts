@@ -7,12 +7,13 @@ import * as TaskManager from 'expo-task-manager';
 import { TOKEN_KEY } from '@/features/auth/session-store';
 import { enviarPorEnviarSiCorresponde, intervaloEnvioAutomaticoMs } from '@/features/events/local/envio-automatico';
 import { agentesConEventoEnCurso } from '@/features/events/local/eventos-local';
+import { mostrarAlerta } from '@/features/notificaciones/alertas';
 import { ApiError } from '@/lib/api-client';
 import { abrirBaseLocal } from '@/lib/db/base-local';
 import { leerSesionMovil } from '@/lib/jwt';
 import { secureStorage } from '@/lib/storage';
 
-import { reportarPosicion } from './api';
+import { reportarPosicion, type AvisoPendiente } from './api';
 
 /**
  * Seguimiento de la unidad mientras hay sesión: la app envía su posición al servidor cada ~30 s
@@ -28,6 +29,10 @@ import { reportarPosicion } from './api';
  * La tarea en segundo plano también envía los eventos cerrados que quedaron en el teléfono (cada tanto
  * como diga el token de la sesión, ver features/events/local/envio-automatico.ts) mientras la app no está al frente; al frente lo hace la
  * pantalla de inicio.
+ *
+ * Además, el servidor responde cada envío con los avisos de la central que la unidad no ha confirmado:
+ * con la app en segundo plano (SignalR desconectado) la tarea los muestra como alerta, así el agente se
+ * entera de un evento asignado en ~30 s aunque tenga la pantalla bloqueada.
  */
 
 export const TAREA_UBICACION = 'sigav-ubicacion-unidad';
@@ -95,6 +100,30 @@ let vigilancia: Location.LocationSubscription | null = null;
 /** Última lectura enviada: con ella se reporta un cambio de ocupación sin esperar al GPS. */
 let ultimaLectura: Location.LocationObject | null = null;
 
+/** Mientras siga sin confirmarse, el aviso se repite cada tanto (el acuse lo envía la app al abrirla). */
+const REPETIR_AVISO_MS = 3 * 60_000;
+/** Aviso (evento + hora en que la central avisó) → cuándo se mostró por última vez. */
+const avisosMostrados = new Map<string, number>();
+
+/**
+ * Con la app al frente, los avisos llegan por SignalR y la pantalla de inicio envía el acuse: aquí solo
+ * se alerta en segundo plano, una vez por aviso y de nuevo cada {@link REPETIR_AVISO_MS} sin confirmar.
+ */
+async function alertarPendientes(avisos: AvisoPendiente[]): Promise<void> {
+  const clave = (a: AvisoPendiente) => `${a.eventoId}|${a.fechaHoraAvisadaUtc}`;
+  const vigentes = new Set(avisos.map(clave));
+  for (const c of avisosMostrados.keys()) if (!vigentes.has(c)) avisosMostrados.delete(c);
+  if (AppState.currentState === 'active') return;
+
+  const ahora = Date.now();
+  for (const aviso of avisos) {
+    const mostrado = avisosMostrados.get(clave(aviso));
+    if (mostrado !== undefined && ahora - mostrado < REPETIR_AVISO_MS) continue;
+    avisosMostrados.set(clave(aviso), ahora);
+    await mostrarAlerta(aviso.titulo, aviso.mensaje, { tipo: aviso.tipo, eventoId: aviso.eventoId }).catch(() => false);
+  }
+}
+
 // Conexión propia a la base del dispositivo: la tarea puede correr sin la app (ni su SQLiteProvider)
 let db: Promise<SQLite.SQLiteDatabase> | null = null;
 
@@ -140,7 +169,7 @@ async function procesar(lecturas: Location.LocationObject[], forzar = false): Pr
   const { latitude, longitude, accuracy, heading, speed } = lectura.coords;
   enviando = true;
   try {
-    await reportarPosicion(token, {
+    const respuesta = await reportarPosicion(token, {
       latitud: Number(latitude.toFixed(6)),
       longitud: Number(longitude.toFixed(6)),
       precisionMetros: accuracy ?? null,
@@ -152,6 +181,7 @@ async function procesar(lecturas: Location.LocationObject[], forzar = false): Pr
     ultimaLectura = lectura;
     ultimoEnvio = Date.now();
     registrarEnvio(ultimoEnvio);
+    await alertarPendientes(respuesta?.avisosPendientes ?? []);
   } catch (error) {
     if (!(error instanceof ApiError)) return;
     // 401: la sesión se cerró (el manejador de api-client ya lleva al login).

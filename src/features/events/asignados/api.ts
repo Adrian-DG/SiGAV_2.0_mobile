@@ -32,6 +32,8 @@ export type EventoAsignado = {
   prioridad?: Prioridad;
   /** Unidades de apoyo que siguen en el evento (sin la propia): a quién esperar y a quién entregarlo. */
   apoyos?: ApoyoEnEvento[] | null;
+  /** La central espera que la unidad confirme que vio el aviso (ver confirmarRecibido). */
+  acusePendiente?: boolean;
 };
 
 /** Mirrors ApoyoEnEventoViewModel. llego = ya está en el lugar. */
@@ -54,6 +56,14 @@ export function iniciarEvento(token: string, eventoId: number) {
     token,
     body: { fechaHoraLlegadaUtc: new Date().toISOString() },
   });
+}
+
+/**
+ * PATCH /api/eventos/{id}/recibido — acuse de recibo: la unidad vio el evento que le asignó, reasignó o designó la
+ * central. Idempotente (repetirlo no cambia la hora). «Llegué» también cuenta como acuse.
+ */
+export function confirmarRecibido(token: string, eventoId: number) {
+  return apiRequest<void>(`/eventos/${eventoId}/recibido`, { method: 'PATCH', token });
 }
 
 /** PATCH /api/eventos/{id}/llegada-apoyo — la unidad de apoyo solicitada llegó (el estado del evento no cambia). */

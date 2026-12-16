@@ -63,6 +63,7 @@ import { ApiError, NETWORK_ERROR_STATUS } from '@/lib/api-client';
 import {
   cambiarAgenteEvento,
   confirmarLlegadaApoyo,
+  confirmarRecibido,
   getEventosAsignados,
   iniciarEvento,
   marcarEnEsperaApoyo,
@@ -245,6 +246,29 @@ export default function HomeScreen() {
       cancelled = true;
     };
   }, [db, token, agenteId, unidadId, refreshNonce, versionEventos]);
+
+  // Acuse de recibo: la central sabe que la unidad vio el evento que le asignó, reasignó o designó. Solo con la
+  // app en primer plano (el agente tiene la lista delante), no al recibir el aviso en segundo plano. Cada evento
+  // se confirma una vez; si falla (sin señal) se reintenta en la próxima carga o al volver a la app.
+  const acusados = useRef(new Set<number>());
+  useEffect(() => {
+    if (!token || !asignados) return;
+    const pendientes = new Set(asignados.filter((e) => e.acusePendiente).map((e) => e.id));
+    // El servidor ya no lo espera (confirmado, o el evento salió de la unidad): si vuelve a pedirlo, se reenvía
+    for (const id of acusados.current) if (!pendientes.has(id)) acusados.current.delete(id);
+
+    const confirmar = () => {
+      if (AppState.currentState !== 'active') return;
+      for (const id of pendientes) {
+        if (acusados.current.has(id)) continue;
+        acusados.current.add(id);
+        confirmarRecibido(token, id).catch(() => acusados.current.delete(id));
+      }
+    };
+    confirmar();
+    const suscripcion = AppState.addEventListener('change', (s) => s === 'active' && confirmar());
+    return () => suscripcion.remove();
+  }, [token, asignados]);
 
   const refetchAll = () => setRefreshNonce((n) => n + 1);
 

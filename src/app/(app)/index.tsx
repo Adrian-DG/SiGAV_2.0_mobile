@@ -80,6 +80,7 @@ import { EstadoUbicacion } from '@/features/posicion/components/estado-ubicacion
 import { reportarOcupacion } from '@/features/posicion/seguimiento';
 import { borrarFoto } from '@/features/scan/fotos';
 import { useNetworkStatus } from '@/hooks/use-network-status';
+import { VERSION_APP } from '@/lib/version-app';
 
 const ESTATUS: EstatusLocal[] = ['en_curso', 'por_enviar', 'enviado'];
 
@@ -864,6 +865,7 @@ export default function HomeScreen() {
           />
         )}
         ItemSeparatorComponent={() => <View style={styles.separator} />}
+        ListFooterComponent={<Text style={styles.version}>Versión {VERSION_APP}</Text>}
         ListEmptyComponent={
           listado.status === 'loading' ? (
             <ActivityIndicator style={styles.loader} color={Palette.primary[500]} />
@@ -926,6 +928,12 @@ const styles = StyleSheet.create({
     padding: 16,
     paddingBottom: 100,
     flexGrow: 1,
+  },
+  version: {
+    fontSize: 12,
+    color: Palette.neutral[500],
+    textAlign: 'center',
+    marginTop: 24,
   },
   listHeader: {
     gap: 14,

@@ -26,6 +26,7 @@ import {
   unmaskCedula,
 } from '@/features/auth/format';
 import { ApiError } from '@/lib/api-client';
+import { VERSION_APP } from '@/lib/version-app';
 
 type FieldStatus = 'idle' | 'checking' | 'valid' | 'invalid';
 
@@ -302,9 +303,10 @@ export default function LoginScreen() {
               loading={isSigningIn}
               disabled={!canSignIn}
               style={styles.signInButton}
-            />                        
+            />
+          </View>
 
-          </View>          
+          <Text style={styles.version}>Versión {VERSION_APP}</Text>
         </ScrollView>
         {/* Fuera del scroll: queda fija en la esquina superior derecha, dentro del área segura */}
         <ApiEnvironmentBadge style={styles.apiBadge} />
@@ -386,5 +388,10 @@ const styles = StyleSheet.create({
   },
   signInButton: {
     marginTop: 8,
+  },
+  version: {
+    color: Palette.primary[500],
+    fontSize: 12,
+    textAlign: 'center',
   },
 });

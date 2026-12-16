@@ -1,5 +1,4 @@
 import * as Crypto from 'expo-crypto';
-import * as Location from 'expo-location';
 import { useNavigation, useRouter } from 'expo-router';
 import { useSQLiteContext } from 'expo-sqlite';
 import { usePreventRemove } from 'expo-router/react-navigation';
@@ -25,7 +24,6 @@ import {
   listarPrefijosPlaca,
   listarProvincias,
   listarTiposEvento,
-  municipioDeLugar,
 } from '@/features/catalogos/local/catalogos-local';
 import { InvolucradoEditor } from '@/features/events/components/involucrado-editor';
 import { nombresTipos, TiposEventoSelector } from '@/features/events/components/tipos-evento-selector';
@@ -54,6 +52,7 @@ import {
 import type { SesionEvento, TipoEventoInfo } from '@/features/events/local/eventos-local';
 import { RolCiudadanoValue, type RolCiudadano } from '@/features/events/types';
 import { useCatalogo } from '@/hooks/use-catalogo';
+import { sugerirMunicipio } from '@/features/catalogos/municipio-por-ubicacion';
 import { useUbicacionActual } from '@/hooks/use-ubicacion-actual';
 import { agentesDeLaUnidad, describirAgente } from '@/lib/jwt';
 import { secureStorage } from '@/lib/storage';
@@ -168,29 +167,30 @@ export function EventoFormulario({
       .catch(() => {});
   }, [inicial.municipioId]);
 
-  // Un evento nuevo: con la ubicación lista se sugiere el municipio (geocodificación del teléfono,
-  // requiere red). Una sola vez, y nunca sobre un lugar que el agente eligió a mano.
+  // Un evento nuevo: con la ubicación lista se sugiere el municipio (límites oficiales en el servidor o, sin
+  // conexión, el geocodificador del teléfono). Una sola vez, y nunca sobre un lugar que el agente eligió a mano.
   const db = useSQLiteContext();
   const lugarElegido = useRef(inicial.municipioId != null);
   const sugerido = useRef(false);
-  const [municipioPorGps, setMunicipioPorGps] = useState(false);
+  /** El municipio se tomó del GPS; 'aproximado': el punto está fuera de todo límite (costa, borde). */
+  const [municipioPorGps, setMunicipioPorGps] = useState<false | 'exacto' | 'aproximado'>(false);
   const gpsLista = esNuevo && gps.estado === 'lista' ? gps.ubicacion : null;
   useEffect(() => {
-    if (!gpsLista || sugerido.current || lugarElegido.current || Platform.OS === 'web') return;
+    if (!gpsLista || sugerido.current || lugarElegido.current) return;
     sugerido.current = true;
-    Location.reverseGeocodeAsync({ latitude: gpsLista.latitud, longitude: gpsLista.longitud })
-      .then(([lugar]) => (lugar ? municipioDeLugar(db, lugar) : null))
+    sugerirMunicipio(db, token, gpsLista.latitud, gpsLista.longitud)
       .then((encontrado) => {
         if (!encontrado || lugarElegido.current) return;
-        const aplicar = (f: EventoForm) => ({ ...f, ...encontrado });
+        const { aproximado, ...lugar } = encontrado;
+        const aplicar = (f: EventoForm) => ({ ...f, ...lugar });
         setForm(aplicar);
         setBase(aplicar);
-        setMunicipioPorGps(true);
+        setMunicipioPorGps(aproximado ? 'aproximado' : 'exacto');
       })
       .catch(() => {
-        // Sin red o sin geocodificador: queda el último municipio usado
+        // Sin red ni geocodificador: queda el último municipio usado
       });
-  }, [db, gpsLista]);
+  }, [db, gpsLista, token]);
 
   // Con componente se elige cuál de los dos atiende. Si el evento quedó asignado a un agente que ya
   // no opera la unidad (se inició sesión con otro componente), pasa al agente de la sesión.
@@ -613,7 +613,13 @@ export function EventoFormulario({
                   }}
                   errorText={errors.municipio}
                 />
-                {municipioPorGps && <Text style={styles.muted}>Según la ubicación del GPS. Corríjalo si no es el correcto.</Text>}
+                {!!municipioPorGps && (
+                  <Text style={styles.muted}>
+                    {municipioPorGps === 'aproximado'
+                      ? 'Está cerca del límite del municipio: confírmelo.'
+                      : 'Según la ubicación del GPS. Corríjalo si no es el correcto.'}
+                  </Text>
+                )}
                 <TextField
                   label="Referencia del lugar (opcional)"
                   placeholder="Ej. Km 12, frente a la bomba"

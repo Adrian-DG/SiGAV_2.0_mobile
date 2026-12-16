@@ -1,5 +1,4 @@
 import * as Crypto from 'expo-crypto';
-import * as Location from 'expo-location';
 import { useNavigation, useRouter } from 'expo-router';
 import { usePreventRemove } from 'expo-router/react-navigation';
 import { useSQLiteContext } from 'expo-sqlite';
@@ -23,8 +22,8 @@ import {
   listarMunicipios,
   listarProvincias,
   listarTiposEvento,
-  municipioDeLugar,
 } from '@/features/catalogos/local/catalogos-local';
+import { sugerirMunicipio } from '@/features/catalogos/municipio-por-ubicacion';
 import { EstadoGps, ULTIMO_MUNICIPIO_KEY } from '@/features/events/components/evento-formulario';
 import {
   agregarAlComentario,
@@ -122,7 +121,8 @@ export function ReporteAccidente() {
   // Municipio: el último usado por la unidad y, con señal, el que indica el GPS
   const lugarElegido = useRef(false);
   const sugerido = useRef(false);
-  const [municipioPorGps, setMunicipioPorGps] = useState(false);
+  /** El municipio se tomó del GPS; 'aproximado': el punto está fuera de todo límite (costa, borde). */
+  const [municipioPorGps, setMunicipioPorGps] = useState<false | 'exacto' | 'aproximado'>(false);
   useEffect(() => {
     secureStorage
       .getItem(ULTIMO_MUNICIPIO_KEY)
@@ -135,17 +135,17 @@ export function ReporteAccidente() {
   }, []);
   const gpsLista = gps.estado === 'lista' ? gps.ubicacion : null;
   useEffect(() => {
-    if (!gpsLista || sugerido.current || lugarElegido.current || Platform.OS === 'web') return;
+    if (!gpsLista || sugerido.current || lugarElegido.current) return;
     sugerido.current = true;
-    Location.reverseGeocodeAsync({ latitude: gpsLista.latitud, longitude: gpsLista.longitud })
-      .then(([lugar]) => (lugar ? municipioDeLugar(db, lugar) : null))
+    sugerirMunicipio(db, session.token, gpsLista.latitud, gpsLista.longitud)
       .then((encontrado) => {
         if (!encontrado || lugarElegido.current) return;
-        setReporte((r) => ({ ...r, ...encontrado }));
-        setMunicipioPorGps(true);
+        const { aproximado, ...lugar } = encontrado;
+        setReporte((r) => ({ ...r, ...lugar }));
+        setMunicipioPorGps(aproximado ? 'aproximado' : 'exacto');
       })
       .catch(() => {});
-  }, [db, gpsLista]);
+  }, [db, gpsLista, session.token]);
 
   const nombreMunicipio = municipios.items.find((m) => m.id === reporte.municipioId)?.nombre;
   const nombreProvincia = provincias.items.find((p) => p.id === reporte.provinciaId)?.nombre;
@@ -329,7 +329,11 @@ export function ReporteAccidente() {
                     {nombreMunicipio ?? 'Municipio'}
                     {nombreProvincia ? `, ${nombreProvincia}` : ''}
                   </Text>
-                  <Text style={styles.muted}>{municipioPorGps ? 'Según el GPS' : 'Último municipio usado'}</Text>
+                  <Text style={styles.muted}>{municipioPorGps === 'aproximado'
+                      ? 'Según el GPS (cerca del límite: confírmelo)'
+                      : municipioPorGps
+                        ? 'Según el GPS'
+                        : 'Último municipio usado'}</Text>
                 </View>
                 <Button label="Cambiar" variant="ghost" onPress={() => setCambiarLugar(true)} />
               </View>

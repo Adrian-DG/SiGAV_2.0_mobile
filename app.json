@@ -24,7 +24,8 @@
         "android.permission.CAMERA",
         "android.permission.RECORD_AUDIO"
       ],
-      "package": "com.anonymous.sigavmovil"
+      "package": "do.gob.comipol.sigav",
+      "versionCode": 1
     },
     "web": {
       "output": "single",
